@@ -1,6 +1,7 @@
 # Application architecture
 
-Source-verified against `719606a`, 16 November 2026. Runtime/test evidence is kept
+Batch boundaries updated at `5c2ec5c` plus the module split, 30 November 2026.
+Other source descriptions retain their 16 November scope. Runtime/test evidence is kept
 separately in [Verification](docs/project-understanding/VERIFICATION.md).
 
 ## Module dependencies
@@ -9,20 +10,25 @@ separately in [Verification](docs/project-understanding/VERIFICATION.md).
 flowchart LR
   Model[trade-model] --> Repo[trade-repository]
   Repo --> REST[trade-rest]
-  Repo --> Batch[trade-batch]
+  subgraph BatchParent[trade-batch-parent]
+    Core[trade-batch-core] --> CLI[trade-batch-cli]
+  end
+  Repo --> Core
   Repo --> MCP[trade-mcp-server]
-  Batch -->|coin-library classifier| REST
+  Core --> REST
   UI[trade-ui] -->|same-origin HTTP| REST
   Model -.-> Coverage[trade-coverage]
   Repo -.-> Coverage
   REST -.-> Coverage
-  Batch -.-> Coverage
+  Core -.-> Coverage
+  CLI -.-> Coverage
   MCP -.-> Coverage
 ```
 
-Arrows from Java modules indicate library consumption. REST retains the Coin-only
-classifier dependency and Batch core, excluding the Boot Batch starter. The former
-Coin runtime bridge has been removed; that dependency does not imply working uploads.
+Arrows from Java modules indicate library consumption. `trade-batch-parent` is a
+POM-only child of the root, aggregating core and CLI. REST consumes the ordinary
+core JAR; Boot Batch startup and executable packaging belong to CLI. The old
+classifiers are removed. REST's core dependency does not yet implement uploads.
 
 ## Application boundaries
 
@@ -66,14 +72,14 @@ the intended schema, not the observed state of a deployed database. The retained
 | Process | Entry point / configuration |
 |---|---|
 | REST | `com.trading.TradeRestApplication`; dev 6666, prod 8888 |
-| Legacy batch JAR | `com.trading.kite.TradeBatchApplication`; ledger runner is also discoverable |
-| Coin classifier | POM points to `CoinOrderHistoryBatchApplication`, which currently has no `main` method |
+| Batch CLI JAR | `com.trading.kite.TradeBatchApplication`; selects trade/ledger with `batch.job`, uses JDBC metadata and waits for completion |
 | MCP | Source class `com.trading.TradeMcpServerApplication`; POM incorrectly points to `com.trading.mcp.server.TradeMcpServerApplication` |
 | UI | Vite 7777 in development; production Node static/proxy server 9999 |
 
 REST excludes `com.trading.kite` and Coin batch/service/launcher classes from its
-component scan. This also protects IDE workspace launches, where the classifier
-may resolve to the full batch output. `RestWorkspaceStartupTest` checks that boundary.
+component scan. REST resolves the same core library in Maven and IDE launches,
+without a dependency on CLI. `RestWorkspaceStartupTest` checks the absence of
+CLI/Boot Batch classes and exclusion of job infrastructure from REST startup.
 
 Browser requests use same-origin cookies and fresh CSRF tokens for mutations.
 SMTP is used for recovery/reminders. Production topology and startup behavior are
@@ -83,5 +89,5 @@ owned by [Deployment architecture](DEPLOYMENT_ARCHITECTURE.md).
 
 [API and UI](docs/project-understanding/CONTRACTS_AND_UI.md),
 [business/calculation workflows](docs/project-understanding/WORKFLOWS.md),
-[batch behavior](trade-batch/ARCHITECTURE.md), and
+[batch behavior](trade-batch-parent/ARCHITECTURE.md), and
 [Coin completion gaps](docs/COIN_BATCH_RUNBOOK.md) provide the detailed contracts.

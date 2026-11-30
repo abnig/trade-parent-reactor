@@ -110,7 +110,7 @@ These implemented estimates are not tax cost basis or a claim of financial stand
 
 ## Batch processing
 
-The canonical [batch reference](../../trade-batch/ARCHITECTURE.md) owns legacy CSV
+The canonical [batch reference](../../trade-batch-parent/ARCHITECTURE.md) owns legacy CSV
 schemas, discovery, chunk/skip behavior, deletion flags and runner limitations.
 Coin scaffolding is documented in [Coin status](../COIN_BATCH_RUNBOOK.md).
 

@@ -109,7 +109,7 @@ Legacy sources now live under `com.trading.kite`. Broker `ownerUserId` is a bean
 property but its owned row mapper leaves it null; SQL still enforces principal
 ownership. `api.js` preserves field errors. Production UI health gating occurs only
 before first listen. Canonical references: [Coin status](../COIN_BATCH_RUNBOOK.md),
-[Contracts](CONTRACTS_AND_UI.md), [Batch](../../trade-batch/ARCHITECTURE.md),
+[Contracts](CONTRACTS_AND_UI.md), [Batch](../../trade-batch-parent/ARCHITECTURE.md),
 [Deployment](../../DEPLOYMENT_ARCHITECTURE.md).
 
 Documentation paths/anchors, stale references and whitespace were checked. No
@@ -122,3 +122,40 @@ pushing these 19 Markdown changes from `719606a` to the existing feature branch,
 excluding every `target` directory. Documentation checks were rerun; application
 suites were not rerun for this documentation-only commit. Git refs record the
 publication result.
+
+## 2026-11-30 — Approved batch parent/core/CLI split
+
+Started clean at `5c2ec5c97a4fb8c81b98bbd8e732d9c73a763252` on
+`feature/coin-batch-zerodha-upload`. Initial sibling-module edits were fully undone
+at the user's request. After joint review, the user approved `trade-batch-parent`
+as a POM child of the root, containing `trade-batch-core` and `trade-batch-cli`.
+The findings below apply to the implementation tested before publication.
+
+**C:** [parent POM](../../trade-batch-parent/pom.xml) aggregates both children;
+core holds reusable jobs/services, CLI owns Boot startup/properties, and
+[REST](../../trade-rest/pom.xml) consumes core directly. Obsolete classifiers are
+removed. Explicit pipeline imports prevent cross-launching. Legacy single-file
+service methods return execution handles without requiring directory properties;
+CLI selects trade/ledger, waits for results and closes its context. Trade's listener
+previously depended on loading the ledger configuration; it is now independent.
+CLI explicitly enables JDBC metadata using existing V2 tables; schema creation and
+migration execution stay disabled. CLI credential fallbacks were removed; credentials
+come from external configuration. Existing CSV mapping, JPA writers, skip settings
+and truncation behavior are preserved. Coin mapping/persistence/upload remain stubs.
+
+**T/R:** Full clean verification passed 211 tests (2 core, 4 CLI, 205 REST),
+including disposable PostgreSQL REST regressions. Workspace JaCoCo class mismatches
+led to a source-identical isolated clean build, which passed without those warnings.
+Packaged CLI subprocesses with a test-only H2 driver exited 0 for trade/ledger and
+1 for failed input. REST/core artifact boundaries and Markdown file links passed.
+See [verification evidence and limits](VERIFICATION.md#batch-parentcorecli-split--30-november-2026)
+and [batch execution/embedding guide](../../trade-batch-parent/ARCHITECTURE.md).
+No application database, UI contract or deployment was changed during implementation.
+PostgreSQL CLI execution, restart recovery and per-file truncation races remain gaps.
+
+Publication follow-up: the user explicitly authorized committing and pushing this
+refactor to the existing `feature/coin-batch-zerodha-upload` branch. All 223 build
+input fingerprints were rechecked against the successful isolated verification;
+application tests were not repeated for publication-only documentation edits.
+Generated output and local IDE backups are excluded. Git history records the
+publication commit.

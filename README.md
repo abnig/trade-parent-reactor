@@ -3,7 +3,8 @@
 A Java/Spring application for mutual-fund portfolio management, trade/ledger CSV
 imports and MCP read tools, with an independent React UI.
 
-Documentation reconciled with commit `719606a` on 16 November 2026. The Coin
+Batch layout updated against `5c2ec5c` plus the module split on 30 November 2026;
+other application documentation retains its stated verification dates. The Coin
 importer is being rewritten: its upload endpoint, mapper and writers are incomplete.
 See [Coin status](docs/COIN_BATCH_RUNBOOK.md) before attempting an import.
 
@@ -14,7 +15,9 @@ See [Coin status](docs/COIN_BATCH_RUNBOOK.md) before attempting an import.
 | `trade-model` | Portfolio/account POJOs, result types and legacy JPA trade/ledger entities |
 | `trade-repository` | JDBC portfolio/security repositories, JPA trade/ledger repositories, V1–V15 migrations |
 | `trade-rest` | Session authentication, registration/recovery/profile, owned portfolio CRUD and analytics |
-| `trade-batch` | Legacy trade/ledger jobs under `com.trading.kite`; unfinished Coin pipeline |
+| `trade-batch-parent` | Maven parent/aggregator for the two batch children |
+| `trade-batch-core` | Reusable legacy jobs and unfinished Coin pipeline; consumed by REST and CLI |
+| `trade-batch-cli` | Executable Boot application; selects trade or ledger and waits for completion |
 | `trade-mcp-server` | Four read tools and one symbol resource over raw trade/ledger data |
 | `trade-coverage` | Aggregate JaCoCo reporting; no runtime service |
 | `trade-ui` | React + Vite browser application; outside the Maven reactor |
@@ -37,6 +40,10 @@ npm --prefix trade-ui run build
 Use `mvn -o verify -Pdev` only when dependencies are already cached. For a focused
 backend check, use `mvn -pl trade-rest -am test`. For clean tests, coverage and HTML
 test reports together, run `scripts/verify-with-reports.sh -Pdev`.
+
+For Eclipse/m2e, re-import the root Maven reactor to discover `trade-batch-parent`,
+`trade-batch-core` and `trade-batch-cli`; the retired `trade-batch` IDE project metadata
+is no longer part of the source layout.
 
 Reports are generated under module `target/surefire-reports`, `target/site/jacoco`
 and `trade-coverage/target/site/jacoco-aggregate`. Never commit `target`,
@@ -70,9 +77,10 @@ describe routes, dates, pagination and UI behavior.
 
 ## Other runtimes
 
-- [Legacy batch](trade-batch/ARCHITECTURE.md): custom startup runners execute CSV
-  imports even with `spring.batch.job.enabled=false`; review inputs and deletion
-  flags before launching.
+- [Legacy batch](trade-batch-parent/ARCHITECTURE.md): custom startup runners execute CSV
+  imports even with `spring.batch.job.enabled=false`. Build with
+  `mvn -pl :trade-batch-cli -am package`; the guide includes `java -jar` commands
+  for `--batch.job=trade` and `--batch.job=ledger`. Review inputs and deletion flags.
 - [MCP](docs/project-understanding/WORKFLOWS.md#mcp-contracts-and-independent-runtime):
   configured on loopback port 8081. Its POM names a nonexistent main class, so
   packaging success does not establish a runnable MCP JAR.

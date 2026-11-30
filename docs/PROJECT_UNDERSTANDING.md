@@ -1,8 +1,9 @@
 # Project understanding
 
-Current source baseline: **`719606a1f836a3bbba2c3071a509c98048b2a1e8`**, branch
-**`feature/coin-batch-zerodha-upload`**, reconciled **16 November 2026** from a clean
-checkout. This document is the handoff index; each linked reference owns its topic.
+Batch source baseline: **`5c2ec5c97a4fb8c81b98bbd8e732d9c73a763252` plus the
+module split, verified before publication**, branch **`feature/coin-batch-zerodha-upload`**, reviewed
+**30 November 2026**. Other topic descriptions retain their 16 November scope.
+This document is the handoff index; each linked reference owns its topic.
 
 ## Current state
 
@@ -12,6 +13,11 @@ tools. The Coin importer is an unfinished rewrite. The upload controller returns
 `null`, the field mapper returns an empty record, writers only print, and no Coin
 job/step is wired. Existing UI import controls still expect the removed backend
 contract. See [Coin status](COIN_BATCH_RUNBOOK.md).
+
+`trade-batch-parent` now aggregates a reusable `trade-batch-core` library and an
+executable `trade-batch-cli`. REST consumes core directly; startup does not register
+jobs or CLI runners. CLI selects trade or ledger, uses JDBC metadata, waits for
+completion and closes its context. See [Batch architecture](../trade-batch-parent/ARCHITECTURE.md).
 
 REST uses four owner-scoped primary repository beans and explicit owner IDs for
 analytics. Legacy trade/ledger and MCP data remain global. Orders and Coin audit
@@ -28,7 +34,7 @@ were removed. Module boundaries are summarized in [Architecture](../ARCHITECTURE
 | HTTP routes, payloads and UI integration | [Contracts and UI](project-understanding/CONTRACTS_AND_UI.md) |
 | Auth, recovery, financial calculations and MCP | [Workflows](project-understanding/WORKFLOWS.md) |
 | Migration ledger, column dictionary and historical catalog | [Data model](project-understanding/DATA_MODEL.md) |
-| Legacy CSV inputs, configuration and execution | [Batch architecture](../trade-batch/ARCHITECTURE.md) |
+| Legacy CSV inputs, configuration and execution | [Batch architecture](../trade-batch-parent/ARCHITECTURE.md) |
 | Coin scaffolding and remaining decisions | [Coin status](COIN_BATCH_RUNBOOK.md), [requirements](COIN_ORDER_HISTORY_BATCH_REQUIREMENTS.md) |
 | Production process layout and installation | [Deployment](../DEPLOYMENT_ARCHITECTURE.md) |
 | Executed checks and limits | [Verification](project-understanding/VERIFICATION.md) |
@@ -45,8 +51,8 @@ Current descriptions are C unless stated otherwise. The original 6–7 October
 investigation used `70b9f2c`; its [catalog snapshot](project-understanding/SCHEMA_SNAPSHOT.json)
 and [test evidence](project-understanding/VERIFICATION_RESULTS.json) retain that
 date. They do not establish the current deployed schema or service behavior.
-The 16 November pre-publication Maven run passed 206 tests; this documentation
-reconciliation did not rerun application suites.
+The 16 November pre-publication result remains historical. Current module-split
+checks and their limits are recorded in [Verification](project-understanding/VERIFICATION.md).
 
 ## Known gaps and change-impact guide
 
@@ -54,7 +60,7 @@ reconciliation did not rerun application suites.
 |---|---|
 | Coin | Finish mapping, job/step wiring, persistence and ownership; define replay/lifecycle policy and restore integration tests before describing imports as usable |
 | Schema deployment | Reconcile actual schema/Flyway history; October snapshots lacked V12 uniqueness and showed baseline 1 only; no current live check |
-| Batch | Both legacy runners are discoverable; per-file deletion can race; no source deduplication/archive/reject files; durable metadata wiring remains unverified |
+| Batch | CLI selection is isolated and JDBC metadata is tested on H2; per-file deletion can still race; no source deduplication/archive/reject files; PostgreSQL CLI and restart behavior remain unverified |
 | MCP | Incorrect packaged main class; misspelled `veersion` property; transport/discovery and global access need verification |
 | UI | No recovery-enrollment screen, broker selector limited to first 100, latest-value overview uses one request per fund; no browser automation |
 | Portfolio | No duplicate-submission protection, optimistic locking or common CRUD transaction; status text never excludes transactions from totals |

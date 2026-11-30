@@ -1,6 +1,7 @@
 # Backend components
 
-Source baseline: `719606a`, 16 November 2026. See [Architecture](../../ARCHITECTURE.md)
+Source baseline: `719606a`, 16 November 2026; batch module boundaries updated at
+`5c2ec5c` plus the split, 30 November 2026. See [Architecture](../../ARCHITECTURE.md)
 for module boundaries and [Contracts](CONTRACTS_AND_UI.md) for HTTP behavior.
 
 ## REST and security
@@ -66,9 +67,13 @@ is the current reference for the incomplete replacement.
 
 ## Batch and MCP
 
-Legacy launchers, discovery services and reader/processor/writer classes now live
-under `com.trading.kite`. Their CSV schemas, transactions, deletion hazards and
-configuration are documented once in [Batch architecture](../../trade-batch/ARCHITECTURE.md).
+The `trade-batch-parent` POM aggregates `trade-batch-core` and `trade-batch-cli`.
+The Java packages remain `com.trading.kite` and `com.trading.coin`. Core holds job
+definitions and execution services; CLI owns application classes, Boot Batch startup,
+configuration files and job selection. REST depends directly on core, replacing the
+classifier workaround, and continues to exclude job infrastructure from its scan.
+CSV schemas, transactions, execution APIs and deletion hazards are documented in
+[Batch architecture](../../trade-batch-parent/ARCHITECTURE.md).
 
 [McpConfig](../../trade-mcp-server/src/main/java/com/trading/mcp/conf/McpConfig.java)
 provides Hikari/JDBC/tool callback wiring;

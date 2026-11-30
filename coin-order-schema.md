@@ -6,9 +6,9 @@ working import. See [current status](docs/COIN_BATCH_RUNBOOK.md).
 
 ## Field mapping
 
-[CoinRecord](trade-batch/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java)
+[CoinRecord](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java)
 contains these fields. The configured tokenizer uses camelCase property names in
-this positional order; [CoinRecordFieldSetMapper](trade-batch/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java)
+this positional order; [CoinRecordFieldSetMapper](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java)
 still returns an empty record.
 
 | CSV field | Java type | Intended destination / unresolved behavior |

@@ -1,6 +1,7 @@
 # Coin importer: current status
 
-Source-verified at `719606a`, 16 November 2026. **The current Coin importer cannot
+Coin behavior reviewed at `719606a`, 16 November 2026; module paths and packaging
+updated at `5c2ec5c` plus the split, 30 November 2026. **The current Coin importer cannot
 perform a complete import.** This replaces obsolete CLI/upload instructions from
 the October implementation; dated results remain in [Verification](project-understanding/VERIFICATION.md).
 
@@ -8,14 +9,14 @@ the October implementation; dated results remain in [Verification](project-under
 
 | Component | Current behavior |
 |---|---|
-| [CoinRecord](../trade-batch/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java) | Mutable inbound POJO for the 16 source fields; located in `trade-batch` |
-| [CoinBatchConfiguration](../trade-batch/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, transaction manager, synchronous executor and a step-scoped positional reader; no Job or Step bean |
-| [CoinRecordFileItemReader](../trade-batch/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader` |
-| [CoinRecordFieldSetMapper](../trade-batch/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | TODO: returns a new, unpopulated `CoinRecord` |
-| [CoinRecordProcessor](../trade-batch/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Draft broker/ISIN lookup and outbound-object construction using `LOGGED_IN_USER`; not wired into a job |
-| [CoinRecordOutboundClassifier](../trade-batch/src/main/java/com/trading/coin/batch/classifier/CoinRecordOutboundClassifier.java) | Chooses a writer from the first item; no complete multi-output dispatch |
-| [Fund writer](../trade-batch/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java), [transaction writer](../trade-batch/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Print items; no database writes |
-| [CoinOrderHistoryBatchApplication](../trade-batch/src/main/java/com/trading/coin/CoinOrderHistoryBatchApplication.java) | Configuration/import annotations only; no `main` method or CLI parsing |
+| [CoinRecord](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java) | Mutable inbound POJO for the 16 source fields; located in `trade-batch-core` |
+| [CoinBatchConfiguration](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, transaction manager, synchronous executor and a step-scoped positional reader; no Job or Step bean |
+| [CoinRecordFileItemReader](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader` |
+| [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | TODO: returns a new, unpopulated `CoinRecord` |
+| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Draft broker/ISIN lookup and outbound-object construction using `LOGGED_IN_USER`; not wired into a job |
+| [CoinRecordOutboundClassifier](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/classifier/CoinRecordOutboundClassifier.java) | Chooses a writer from the first item; no complete multi-output dispatch |
+| [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java), [transaction writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Print items; no database writes |
+| [CoinOrderHistoryBatchApplication](../trade-batch-parent/trade-batch-cli/src/main/java/com/trading/coin/CoinOrderHistoryBatchApplication.java) | Configuration/import annotations only; no `main` method or CLI parsing |
 | [Upload controller](../trade-rest/src/main/java/com/trading/controller/MutualFundTxnController.java) | Multipart `file` route remains, but returns `null`; no staging or import invocation |
 
 The former `CoinImportRuntime`, `CoinImportService`, `CoinCommandLine`, managed-file
@@ -30,10 +31,11 @@ sends `file` plus optional JSON `options` and expects a JSON receipt. REST curre
 accepts only the file parameter and implements no receipt or import result. Frontend
 mock tests therefore cannot establish working backend uploads.
 
-The [batch POM](../trade-batch/pom.xml) still produces `coin` and `coin-library`
-classifiers. REST consumes `coin-library` plus Batch core and excludes the standalone
-components from scanning. A packaged Coin artifact is not runnable proof: its
-configured class lacks `main`. Do not use legacy batch startup as a Coin substitute.
+The [batch parent](../trade-batch-parent/pom.xml) now contains core and CLI modules.
+REST consumes the ordinary core JAR, and CLI is packaged separately. The obsolete
+`coin` and `coin-library` classifiers have been removed. The Coin application scaffold
+in CLI is not selected by `batch.job` and still lacks a main method and working job.
+This structural refactor does not complete the Coin upload/import workflow.
 
 The upload-service constructor normally receives the configured 10 MB limit. Its
 1000 MB fallback exceeds its own 100 MiB guard when that property is absent;
@@ -51,7 +53,7 @@ decisions from open policy. Source review also found these draft-code gaps:
 - Mode/date/status validation, source fidelity, persistence transactions, replay,
   lifecycle handling and error reporting are not implemented end to end.
 - Mapper, processor, classifier, writers and upload integration need meaningful
-  tests. The sole current Coin test checks legacy component-scan isolation.
+  tests. The new batch tests execute legacy trade/ledger jobs only.
 
 These are source findings, not reproduced live imports. No application database
 or service was changed during this documentation review.

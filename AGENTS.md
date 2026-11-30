@@ -8,8 +8,10 @@ This is a Maven multi-module trading and mutual-fund application. The root
 - `trade-model`: Domain models, result types, and enums.
 - `trade-repository`: Repository contracts and database implementations;
   depends on `trade-model`.
-- `trade-batch`: Trade-record and ledger-record CSV batch pipelines; depends
-  on `trade-repository`.
+- `trade-batch-parent`: Maven parent/aggregator containing `trade-batch-core` and
+  `trade-batch-cli`.
+- `trade-batch-core`: Reusable CSV jobs and services; depends on `trade-repository`.
+- `trade-batch-cli`: Standalone Spring Boot batch runner; depends on `trade-batch-core`.
 - `trade-mcp-server`: Spring AI MCP server, tools, resources, and
   configuration; depends on `trade-repository`.
 - `trade-rest`: Spring Boot REST API and mutual-fund controllers; depends on
@@ -18,9 +20,10 @@ This is a Maven multi-module trading and mutual-fund application. The root
   API calls in `src/api/api.js`, and styles in `src/styles`.
 
 Preserve module boundaries and dependency direction:
-`trade-model` -> `trade-repository` -> `trade-batch`, `trade-mcp-server`, and
-`trade-rest`. Do not reorganize modules or add cross-module dependencies unless
-the task explicitly requires it.
+`trade-model` -> `trade-repository` -> `trade-batch-core`, `trade-mcp-server`, and
+`trade-rest`; `trade-batch-core` -> `trade-batch-cli` and `trade-rest`. Do not
+reorganize modules or add cross-module dependencies unless the task explicitly
+requires it.
 
 ## General development rules
 

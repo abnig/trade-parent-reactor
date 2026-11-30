@@ -1,9 +1,57 @@
 # Verification evidence and limits
 
-Current source checkpoint: `719606a`, branch `feature/coin-batch-zerodha-upload`.
+Verification baseline: `5c2ec5c` plus the batch module split, tested before publication,
+branch `feature/coin-batch-zerodha-upload`.
 Results below are dated execution records, not assertions about a running deployment.
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
+
+## Batch parent/core/CLI split — 30 November 2026
+
+The approved layout replaces `trade-batch` with `trade-batch-parent` (POM),
+`trade-batch-core` (library) and `trade-batch-cli` (Boot executable). No application
+or migration database was changed. All database writes below used disposable test
+fixtures. The UI source was unchanged, so UI tests/build were not rerun.
+
+- **T:** `mvn -o clean verify -Pdev` passed all nine reactor projects and **211 tests
+  (2 core + 4 CLI + 205 REST), zero failures/errors/skips**. The workspace run
+  emitted JaCoCo model/repository class-mismatch warnings during IDE activity.
+- **T:** The same full command passed in a source-identical isolated copy at
+  `/private/tmp/trade-batch-split-verify-wcjnj0v5`, with the same 211 passing tests
+  and no JaCoCo class-mismatch warnings. SHA-256 checks confirmed all 223 POM/source/
+  resource inputs matched the working tree after verification. This run includes
+  the final CLI validation and multi-file test refinements.
+- **T:** Core tests import both legacy configurations without Boot/CLI properties,
+  assert no startup import, execute concurrent trade/ledger jobs with H2 JDBC metadata,
+  and check mapped records through mocked domain repositories. Missing inputs are rejected.
+- **T:** CLI tests use real Boot configuration, JPA repositories and in-memory H2.
+  They verify trade/ledger selection, two concurrent trade files, persisted rows,
+  invalid selection, and asynchronous job failure propagation.
+- **T:** REST startup checks assert absence of CLI and Boot Batch auto-configuration
+  classes and exclusion of core batch beans. Existing H2/PostgreSQL REST regressions
+  passed using disposable Testcontainers databases.
+- **R (test artifact):** Inspected JARs confirm core has no executable manifest,
+  Boot layout, application properties or application classes. REST contains core and
+  Spring Batch libraries but no CLI or Boot Batch runtime.
+- **R (test artifact):** Separate JVMs ran the packaged CLI through `JarLauncher`,
+  with H2 supplied externally as a test-only driver and isolated synthetic CSVs.
+  Trade and ledger exited 0; a malformed-file import exited 1. These are not
+  production PostgreSQL or live-service checks.
+
+Logs are local and ephemeral: `/tmp/trade-batch-split-full-verify.log`,
+`/tmp/trade-batch-split-isolated-verify.log`, and
+`/private/tmp/batch-cli-smoke-mfz97mim/`. The first sandbox attempt could not attach
+Mockito's JVM agent; the permitted rerun passed. An initial test incorrectly used
+skip limit zero, which Batch 6 rejects; the corrected test exceeds a positive skip
+limit and verifies the resulting asynchronous failure.
+
+Retired Eclipse module metadata was preserved locally at
+`/private/tmp/trade-batch-legacy-ide-pv6rpl9u` and removed from the source layout;
+re-import the Maven reactor in Eclipse. Verification did not deploy or restart a
+service. Public job endpoints and UI import implementation remain outside this
+module split. The user subsequently authorized commit and push. PostgreSQL
+CLI execution, restart recovery and legacy multi-file truncation safety remain
+unverified. Coin remains unfinished; see [status](../COIN_BATCH_RUNBOOK.md).
 
 ## Build failure repair — 16 November 2026
 
@@ -17,7 +65,7 @@ the authorized rerun passed. PostgreSQL tests used disposable containers, not th
 configured application databases. UI was unchanged and its checks were not rerun.
 No coverage percentage is claimed, and this was not a clean-build verification.
 
-The current passing suite includes:
+That historical passing suite included:
 
 - H2 and PostgreSQL ownership, profile, recovery and portfolio analytics checks;
   `PostgresSessionAndOwnershipTest` repeats all 16 ownership cases on PostgreSQL.
@@ -67,7 +115,7 @@ AGENTS.md and the JSON evidence snapshots were preserved. The full 20-file Markd
 set is about 73% shorter by word count. Checks passed for all 324 local links and
 anchors, code-fence/table structure, stale-reference review and `git diff --check`.
 Application code/configuration was unchanged and application suites were not rerun.
-The earlier 206-test run above remains the latest executed backend result.
+The earlier 206-test run was the latest executed backend result at that date.
 
 ## Remaining verification gaps
 
@@ -76,8 +124,9 @@ The earlier 206-test run above remains the latest executed backend result.
 - Fresh V1–V15 installation, actual deployment Flyway history/schema/extensions,
   owner backfill and live uniqueness. Do not use application databases as test fixtures.
 - Live REST/browser cookie/CSRF flows, SMTP delivery and reset-link origin.
-- Legacy batch execution, durable metadata, skips/restarts and multi-file deletion
-  safety; scan tests do not run import jobs.
+- Legacy batch on PostgreSQL, restart recovery, complete skip-policy coverage and
+  multi-file deletion safety. The new split tests exercise H2 execution and metadata;
+  they do not establish these remaining behaviors.
 - Corrected MCP packaged startup, tool/resource discovery, generated schemas and
   Java mapper behavior through the transport.
 - Browser event/layout/accessibility automation. UI tests use helper tests, mocked
