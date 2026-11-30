@@ -4,14 +4,23 @@ Batch source baseline: **`5c2ec5c97a4fb8c81b98bbd8e732d9c73a763252` plus the
 module split, verified before publication**, branch **`feature/coin-batch-zerodha-upload`**, reviewed
 **30 November 2026**. Other topic descriptions retain their 16 November scope.
 This document is the handoff index; each linked reference owns its topic.
+Coin upload implementation: **`feature/batch-testing`**, based on **`ffe4653`**,
+verified for publication **30 November 2026**.
 
 ## Current state
 
 The application implements session-authenticated mutual-fund CRUD, profile and
 recovery, portfolio/fund analytics, legacy trade/ledger CSV imports, and MCP read
-tools. The Coin importer is an unfinished rewrite. The upload controller returns
-`null`, the field mapper returns an empty record, writers only print, and no Coin
-job/step is wired. Existing UI import controls still expect the removed backend
+tools. The Coin importer is an unfinished rewrite. As of 30 November, the upload
+controller stages files and invokes `coin-transaction-upload-job` in an isolated
+context. The field mapper now populates all 16 fields with strict ISO date/time and
+exact decimal parsing. Missing funds are rejected and existing fund IDs are
+attached to transactions. Runtime class-based writer routing runs within one
+whole-file transaction; transactions are saved through the owner-scoped JDBC
+repository. Real PostgreSQL persistence, rollback and fresh-upload retry are tested.
+Owner plus original filename now identifies the job instance: completed filenames
+are rejected; failed files retry the same instance with a newly staged path.
+Existing UI import controls still expect the removed backend
 contract. See [Coin status](COIN_BATCH_RUNBOOK.md).
 
 `trade-batch-parent` now aggregates a reusable `trade-batch-core` library and an
@@ -58,7 +67,7 @@ checks and their limits are recorded in [Verification](project-understanding/VER
 
 | Area | Gap / what a future change must verify |
 |---|---|
-| Coin | Finish mapping, job/step wiring, persistence and ownership; define replay/lifecycle policy and restore integration tests before describing imports as usable |
+| Coin | Upload/job wiring and field mapping are tested; finish headers and unambiguous account/fund resolution, define posting/replay/lifecycle policy and reconcile the UI receipt before describing imports as usable |
 | Schema deployment | Reconcile actual schema/Flyway history; October snapshots lacked V12 uniqueness and showed baseline 1 only; no current live check |
 | Batch | CLI selection is isolated and JDBC metadata is tested on H2; per-file deletion can still race; no source deduplication/archive/reject files; PostgreSQL CLI and restart behavior remain unverified |
 | MCP | Incorrect packaged main class; misspelled `veersion` property; transport/discovery and global access need verification |

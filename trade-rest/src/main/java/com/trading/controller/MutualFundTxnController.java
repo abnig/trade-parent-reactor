@@ -110,8 +110,8 @@ public class MutualFundTxnController {
     @PostMapping(value = "/zerodha-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Void> uploadZerodhaTransactions(
             @RequestPart("file") MultipartFile file) {
-        // TODO: Implement the logic to execute the coin-transaction-upload-job
-    	return null;
+        uploadService.upload(file, currentUser().getId());
+        return ResponseEntity.noContent().build();
     }
 
     private static AccountPrincipal currentUser() {

@@ -9,7 +9,15 @@ working import. See [current status](docs/COIN_BATCH_RUNBOOK.md).
 [CoinRecord](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java)
 contains these fields. The configured tokenizer uses camelCase property names in
 this positional order; [CoinRecordFieldSetMapper](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java)
-still returns an empty record.
+maps all 16 fields as of 30 November 2026 (`ffe4653` plus uncommitted mapper changes).
+Text is preserved exactly, including whitespace, leading zeros, `N/A` and JSON-shaped
+tags. Typed values permit surrounding whitespace: dates use ISO `yyyy-MM-dd`, times
+use ISO local time (`HH:mm`, optional seconds/fraction), and decimals use exact
+`BigDecimal` parsing without rounding. Blank dates/times/decimals become `null`;
+malformed values produce field-specific `BindException` errors without source values.
+Ambiguous slash dates, timestamps in the time column, offsets and grouped decimals
+are rejected. These formats match the synthetic fixtures; other export formats are
+not inferred. Header handling and business validation remain separate work.
 
 | CSV field | Java type | Intended destination / unresolved behavior |
 |---|---|---|

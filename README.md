@@ -5,7 +5,9 @@ imports and MCP read tools, with an independent React UI.
 
 Batch layout updated against `5c2ec5c` plus the module split on 30 November 2026;
 other application documentation retains its stated verification dates. The Coin
-importer is being rewritten: its upload endpoint, mapper and writers are incomplete.
+importer now has upload-to-job wiring, field mapping and atomic owner-scoped transaction
+persistence. Export validation, matching/posting/replay rules and the UI receipt
+remain incomplete.
 See [Coin status](docs/COIN_BATCH_RUNBOOK.md) before attempting an import.
 
 ## Modules

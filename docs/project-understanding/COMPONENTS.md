@@ -57,13 +57,18 @@ parent reassignment, summaries and the broker-owner/fund-ISIN lookups.
 `RestWorkspaceStartupTest` checks that the full batch workspace output does not
 register Coin or legacy batch infrastructure in REST. See [dated results](VERIFICATION.md).
 
-The Coin upload implementation was removed during the rewrite:
+The Coin upload implementation was removed during the November rewrite. On
+30 November, the bridge was restored:
 [MutualFundTxnController.uploadZerodhaTransactions](../../trade-rest/src/main/java/com/trading/controller/MutualFundTxnController.java)
-is a TODO returning `null`, and
+passes the session owner and multipart file to
 [ZerodhaTransactionUploadService](../../trade-rest/src/main/java/com/trading/upload/ZerodhaTransactionUploadService.java)
-only stores configuration and validates the size limit in its constructor.
-Its Javadoc still describes old behavior. The [Coin status guide](../COIN_BATCH_RUNBOOK.md)
-is the current reference for the incomplete replacement.
+for bounded staging, synchronous launch and cleanup. `CoinUploadConfiguration`
+constructs the core launcher, which creates an isolated Coin context per invocation.
+The [Coin status guide](../COIN_BATCH_RUNBOOK.md) documents the new job wiring and
+implemented field mapping, missing-fund rejection, class-based writer delegation
+and whole-file transaction boundary. The transaction writer saves through the
+owner-scoped repository; production-path PostgreSQL tests cover persistence and
+rollback. Identity, posting and replay rules remain incomplete.
 
 ## Batch and MCP
 

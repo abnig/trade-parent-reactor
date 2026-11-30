@@ -55,7 +55,7 @@ JSON numbers become JavaScript Number; database scale is a separate constraint.
 | GET `/api/mutual-fund-txns/summary?mutualFundId=0` | `{totalValue,totalUnits}` raw sums of both BUY/SELL; null/0 selects all owned funds |
 | GET `/api/mutual-fund-txns/summary/by-fund` | Array `{mutualFundId,mutualFundName,totalInvested}`; net BUY minus SELL, includes funds without transactions |
 | GET `/api/mutual-fund-values/mutual-fund/{mutualFundId}` | Paged values; full timestamp descending, ID ascending |
-| POST `/api/mutual-fund-txns/zerodha-upload` | Authenticated multipart `file`; TODO returning `null`, no import/staging result |
+| POST `/api/mutual-fund-txns/zerodha-upload` | Updated 30 November: authenticated multipart `file`; synchronous `coin-transaction-upload-job`, 204 on completion; 400 empty/missing file or invalid filename, 413 size limit, 409 concurrent/completed filename or unsafe restart, 500 staging/job failure. Field mapping and owner-scoped transaction persistence are implemented and atomic per file; owner/filename identity blocks completed re-uploads; validation/transaction replay rules remain unfinished, with no JSON receipt or legacy options processing |
 | GET `/api/analytics/funds` | Complete owned fund array, name then ID; metadata subset |
 | GET `/api/analytics/funds/{fundId}/values` | Complete value-model array, timestamp then ID ascending; foreign/unknown empty |
 | GET `/api/analytics/portfolio?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD` | Portfolio aggregate; dates optional, invalid/reversed/unsupported query parameters return 400 |

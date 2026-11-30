@@ -28,7 +28,9 @@ flowchart LR
 Arrows from Java modules indicate library consumption. `trade-batch-parent` is a
 POM-only child of the root, aggregating core and CLI. REST consumes the ordinary
 core JAR; Boot Batch startup and executable packaging belong to CLI. The old
-classifiers are removed. REST's core dependency does not yet implement uploads.
+classifiers are removed. REST explicitly invokes an isolated Coin job through core;
+field mapping and atomic owner-scoped transaction persistence are implemented.
+Validation, matching/posting/replay rules and the UI contract remain incomplete.
 
 ## Application boundaries
 
@@ -37,7 +39,7 @@ classifiers are removed. REST's core dependency does not yet implement uploads.
 | Portfolio REST | Controllers → request-scoped primary owned repositories → bound JDBC SQL |
 | Authentication/profile/recovery | Spring Security plus dedicated services and JDBC repositories; BCrypt passwords, session/CSRF, credential-version checks |
 | Legacy CSV | `com.trading.kite` runners → Spring Batch readers/processors/writers → JPA trade/ledger repositories |
-| Coin | `com.trading.coin.batch` record pipeline scaffolding; no complete job, field mapping or database writer |
+| Coin | Multipart staging → isolated synchronous `coin-transaction-upload-job` with field mapping and atomic owner-scoped transaction persistence; validation/replay/UI work remains |
 | MCP | Separate WebFlux/Spring AI process → raw trade/ledger repositories; no REST owner context |
 | UI | React component state and manual navigation; shared `api.js`; custom SVG analytics charts |
 
@@ -80,6 +82,9 @@ REST excludes `com.trading.kite` and Coin batch/service/launcher classes from it
 component scan. REST resolves the same core library in Maven and IDE launches,
 without a dependency on CLI. `RestWorkspaceStartupTest` checks the absence of
 CLI/Boot Batch classes and exclusion of job infrastructure from REST startup.
+`CoinUploadConfiguration` supplies the explicit launcher; its per-request context
+uses the host datasource and owner-bound repositories without registering Batch
+infrastructure in the REST root context.
 
 Browser requests use same-origin cookies and fresh CSRF tokens for mutations.
 SMTP is used for recovery/reminders. Production topology and startup behavior are

@@ -4,7 +4,8 @@ import java.util.Map;
 import org.springframework.http.HttpStatus;
 
 public class ProfileException extends RuntimeException {
-    private final HttpStatus status;
+    private static final long serialVersionUID = 2500349111617883215L;
+	private final HttpStatus status;
     private final Map<String, String> fieldErrors;
     public ProfileException(HttpStatus status, String field, String message) {
         super(message); this.status = status;

@@ -1,8 +1,11 @@
 # Coin importer: current status
 
-Coin behavior reviewed at `719606a`, 16 November 2026; module paths and packaging
-updated at `5c2ec5c` plus the split, 30 November 2026. **The current Coin importer cannot
-perform a complete import.** This replaces obsolete CLI/upload instructions from
+Implementation based on `ffe4653` with the Coin upload changes on
+`feature/batch-testing`, 30 November 2026. **Transaction persistence is implemented
+and verified against PostgreSQL.** Header/record validation, unambiguous fund identity,
+posting/lifecycle rules, transaction-level duplicate protection and the UI receipt
+remain unfinished. Completed filenames are now protected by Spring Batch identity.
+This replaces obsolete CLI/upload instructions from
 the October implementation; dated results remain in [Verification](project-understanding/VERIFICATION.md).
 
 ## What exists
@@ -10,53 +13,249 @@ the October implementation; dated results remain in [Verification](project-under
 | Component | Current behavior |
 |---|---|
 | [CoinRecord](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java) | Mutable inbound POJO for the 16 source fields; located in `trade-batch-core` |
-| [CoinBatchConfiguration](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, transaction manager, synchronous executor and a step-scoped positional reader; no Job or Step bean |
+| [CoinBatchConfiguration](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, synchronous operator, `coin-transaction-upload-job` and `coin-transaction-upload-step`; step-scoped reader/processor; one transaction per file with bounded write batches of 100 |
 | [CoinRecordFileItemReader](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader` |
-| [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | TODO: returns a new, unpopulated `CoinRecord` |
-| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Draft broker/ISIN lookup and outbound-object construction using `LOGGED_IN_USER`; not wired into a job |
-| [CoinRecordOutboundClassifier](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/classifier/CoinRecordOutboundClassifier.java) | Chooses a writer from the first item; no complete multi-output dispatch |
-| [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java), [transaction writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Print items; no database writes |
+| [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | Maps all 16 fields; preserves text, parses ISO dates/local times and exact decimals, leaves blank typed values null, rejects malformed typed values with safe field errors. See [parsing rules](../coin-order-schema.md#field-mapping) |
+| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Uses owner-bound lookups; rejects missing accounts/funds, mismatched account IDs and unresolved fund IDs; emits only a transaction linked to the existing fund. Identity and posting rules remain incomplete |
+| [CoinRecordWriter](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordWriter.java) | Flattens every row output list into elements; `ClassifierCompositeItemWriter` delegates using `CoinRecordOutboundClassifier` and Spring `SubclassClassifier`. Null/unknown types fail; outputs are grouped by delegate |
+| [Transaction writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Saves every transaction through the owner-bound `MutualFundTxnRepository` in the file transaction; sanitizes database failures before Batch logging/metadata |
+| [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java) | Still a print-only scaffold; the current processor never emits funds because missing funds are rejected |
 | [CoinOrderHistoryBatchApplication](../trade-batch-parent/trade-batch-cli/src/main/java/com/trading/coin/CoinOrderHistoryBatchApplication.java) | Configuration/import annotations only; no `main` method or CLI parsing |
-| [Upload controller](../trade-rest/src/main/java/com/trading/controller/MutualFundTxnController.java) | Multipart `file` route remains, but returns `null`; no staging or import invocation |
+| [Upload controller](../trade-rest/src/main/java/com/trading/controller/MutualFundTxnController.java) | Authenticated multipart `file` calls the upload service with the session owner; returns 204 only when the synchronous job completes |
+
+## Upload execution contract
+
+`POST /api/mutual-fund-txns/zerodha-upload` requires a session, CSRF and a non-empty
+multipart `file`. [ZerodhaTransactionUploadService](../trade-rest/src/main/java/com/trading/upload/ZerodhaTransactionUploadService.java)
+copies bytes to a uniquely named `.csv` file in `app.upload.zerodha-transactions-directory`.
+It never uses the client filename as a path and enforces the configured size both
+before copying and while streaming. Default limit is 10 MB; supported configuration
+is 1 byte–100 MiB. One upload per REST process can run at a time; competing requests
+receive 409. Missing/empty input or an invalid filename is 400, oversized input 413,
+and staging/launch/job failure 500 with sanitized HTTP diagnostics. Completed/running
+filename conflicts and unsafe restart states return 409. Authentication/CSRF remain 401/403.
+
+[CoinTransactionUploadJobService.runFile](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/service/CoinTransactionUploadJobService.java)
+creates an isolated context with the host datasource and owner-bound broker, fund
+and transaction repositories. It imports only Coin configuration, passes identifying
+`filename` and `LOGGED_IN_USER` plus non-identifying `inputFile`, and waits for the
+job before closing the context. There is no random upload/job identity parameter. REST startup
+still registers no Batch infrastructure or CLI runners. The existing V2 Batch schema
+must be installed separately; upload does not run migrations or close the host datasource.
+
+The staged file is removed after success or failure; a deletion failure is logged.
+A confirmed rolled-back file is retried by re-uploading with the same original
+filename. Spring Batch creates another execution of that same job instance, using
+the new non-identifying staged path. The job is restartable and the reader disables
+saved-position recovery so the retry reads from record one. No retained-file restart
+endpoint is exposed. Spring Batch rejects completed/abandoned instances, running
+executions and UNKNOWN restart states; those launch conflicts return safe HTTP 409.
+A 204 has no JSON body and reports job completion; an import receipt and validation
+of zero-data files remain unfinished.
 
 The former `CoinImportRuntime`, `CoinImportService`, `CoinCommandLine`, managed-file
 store, importer repository, options/result types and integration tests were removed.
 Old `VALIDATE`, `DRY_RUN`, `IMPORT`, replay and restart instructions do not apply.
 
+## Filename job identity
+
+The user selected original-filename job parameters for duplicate-file protection on
+30 November 2026. The identity is:
+
+`coin-transaction-upload-job + LOGGED_IN_USER + filename`
+
+The original filename is normalized to its basename using either `/` or `\` path
+separators. Its case and other text are preserved. Missing/blank names, `.`/`..`,
+control characters and basenames longer than 255 characters are rejected. Only the
+server-generated staging path is used to access the filesystem. The two-argument
+core `runFile(Path, owner)` remains available and uses that path's basename; REST
+calls `runFile(Path, originalFilename, owner)` because its staging basename changes.
+
+`inputFile` is non-identifying; UUID/timestamp parameters do not create new instances.
+After successful completion, the same owner/filename returns 409 with no new
+execution or portfolio writes, including when the supplied bytes have changed.
+Other owners can use that filename independently. Failed executions retain their
+history and retry within the same instance after a fresh upload. These are
+[Spring Batch job-instance semantics](https://docs.spring.io/spring-batch/reference/6.0/domain.html),
+verified against the project's 6.0.3 dependency and real PostgreSQL tests.
+
+**Limits:** renaming a file or using a different filename creates a different instance.
+This does not deduplicate overlapping exports or duplicate rows within one file,
+and does not implement `PROCESSING` to `COMPLETE` updates. The database's Batch
+metadata must be retained for filename protection to persist. Earlier executions
+created with random UUID identity are not retroactively matched to the new key.
+Concurrent start/restart races across separate application processes were not tested;
+the existing REST semaphore remains process-local.
+
+## Missing funds, runtime routing and whole-file atomicity
+
+The user selected **reject missing funds**, **class-based Spring writer delegation**,
+and **whole-file atomicity** on 30 November 2026.
+
+[`CoinFileImportTasklet`](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/tasklet/CoinFileImportTasklet.java)
+consumes the file in a single `TaskletStep` invocation under `coinTransactionManager`.
+It flushes at most 100 row-output lists per writer call without committing between
+calls. Only EOF followed by successful writing permits the transaction to commit.
+Read/mapping/processing errors, unknown output types, checked or runtime writer
+exceptions, and a detected stop request propagate and roll back earlier writes.
+The reader is registered as an `ItemStream` and both reader/processor retain their
+step callbacks. No skip or retry policy converts a rejected row into success.
+
+The transaction writer uses the same datasource through the owner-scoped repository
+and participates in this transaction. Any additional database writers must do likewise.
+Independent connections/commits, `REQUIRES_NEW`, asynchronous writes and external
+effects are outside this guarantee. Tests cover both JDBC probe tables and actual
+portfolio tables with the production writer and owner-scoped repositories. Failed
+execution metadata remains available after business writes roll back. Batch counts
+are processing diagnostics, not a substitute for a committed import receipt.
+Longer files hold one database transaction for their full processing duration;
+benchmark transaction duration/locks before production deployment.
+
+The processor no longer creates fund or broker outputs. It sets the existing fund's
+ID on each transaction and fails safely if the returned fund belongs to another
+account. The existing owner-wide `findByIsin` still selects one result; this guard
+prevents cross-account use but can reject a file when another valid match exists.
+Resolving ambiguity and folio/plan identity remains open.
+
+[`CoinRecordOutboundClassifier`](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/classifier/CoinRecordOutboundClassifier.java)
+classifies each element, including subclasses, through Spring `SubclassClassifier`.
+The composite groups elements by selected writer, retaining order within a group;
+it does not promise the former manual interleaving between different writer types.
+The fund route remains available, although this processor emits transactions only.
+No parent-creation ordering is needed under the selected rejection policy.
+
+## Persistence and retry verification
+
+[`CoinRecordMutualFundTxnWriter`](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java)
+calls `save` on the `repositories.transactions(ownerUserId)` instance registered by
+the isolated launcher. Existing `OwnedTxnRepository` SQL enforces parent ownership,
+returns the generated transaction ID and rereads the stored row. No repository
+contract, SQL migration or persistence technology changed. Database failures propagate
+as safe `COIN_WRITE_FAILED` exceptions so Batch rolls back without recording the raw
+PostgreSQL failing-row message. Reader-level parse-error sanitization remains open.
+
+**T:** The real multipart path persists BUY/SELL values, six-place units/NAV, timestamp,
+leading-zero identifiers, remarks and JSON-shaped tag text. A 251-row file commits
+once. A missing fund or malformed date at row 151 rolls back the first 100 writes;
+a PostgreSQL NOT NULL violation at row 151 rolls back 150 successful insert attempts.
+PostgreSQL identity-sequence advancement confirms the writer reached those rows;
+sequence gaps after rollback are expected, not persisted business records.
+
+The tests preserve earlier portfolio data, isolate owners even when client ID/ISIN
+match, reject forged foreign fund IDs at the writer/repository boundary, and verify
+staging cleanup. Corrected re-upload and same-file re-upload after fixing a missing
+fund both start at the beginning without remnants from the failed file and now
+reuse the same job instance. A completed filename is rejected on re-upload; other
+owners remain independent. Duplicate rows and differently named overlapping files
+still insert duplicates; transaction-level protection remains separate work. See
+[production persistence tests](../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java)
+and [dated verification](project-understanding/VERIFICATION.md).
+
 ## UI and packaging mismatch
 
 [CoinUploadForm](../trade-ui/src/components/CoinUploadForm.jsx) still collects account,
 period, date format, posting policy and fund matches. [api.js](../trade-ui/src/api/api.js)
-sends `file` plus optional JSON `options` and expects a JSON receipt. REST currently
-accepts only the file parameter and implements no receipt or import result. Frontend
+sends `file` plus optional JSON `options` and expects a JSON receipt. REST
+accepts only the file parameter, ignores legacy options, and implements no receipt or import result. Frontend
 mock tests therefore cannot establish working backend uploads.
 
 The [batch parent](../trade-batch-parent/pom.xml) now contains core and CLI modules.
 REST consumes the ordinary core JAR, and CLI is packaged separately. The obsolete
 `coin` and `coin-library` classifiers have been removed. The Coin application scaffold
-in CLI is not selected by `batch.job` and still lacks a main method and working job.
-This structural refactor does not complete the Coin upload/import workflow.
-
-The upload-service constructor normally receives the configured 10 MB limit. Its
-1000 MB fallback exceeds its own 100 MiB guard when that property is absent;
-configuration-only startup still depends on supplying a valid limit.
+in CLI is not selected by `batch.job` and still lacks a main method. Its configuration
+now defines a job; the REST path persists transactions, while the complete export
+contract and standalone Coin entry point remain unfinished.
+`app.upload.coin-import-directory` remains reserved and is not used by this bridge.
 
 ## Remaining implementation work
 
 The [requirements](COIN_ORDER_HISTORY_BATCH_REQUIREMENTS.md) separate retained user
 decisions from open policy. Source review also found these draft-code gaps:
 
-- The no-matching-account branch dereferences the empty `matchingAccount` and does
-  not add its new broker object to the outbound list.
-- Transactions do not receive the resolved/new fund ID; parent persistence and
-  generated-key propagation are missing.
-- Mode/date/status validation, source fidelity, persistence transactions, replay,
+- The reader configuration has no explicit header validation/skipping. Implement
+  the export header contract in the reader rather than reading the header
+  as a transaction.
+- [OwnedFundRepository.findByIsin](../trade-repository/src/main/java/com/trading/repository/impl/OwnedFundRepository.java)
+  restricts by owner but selects the first ISIN match with `LIMIT 1`; it does not
+  constrain the matched broker account or folio. The processor must resolve a unique
+  fund within the intended account/folio/plan. The current processor checks the
+  returned account ID before assigning the existing fund ID; this does not resolve
+  ambiguous matches.
+- Mode/status/required-field and posting-date validation, transaction-level duplicate protection, replay,
   lifecycle handling and error reporting are not implemented end to end.
-- Mapper, processor, classifier, writers and upload integration need meaningful
-  tests. The new batch tests execute legacy trade/ledger jobs only.
+- Add coverage for the remaining posting and identity rules as those rules are defined.
+  Real PostgreSQL portfolio persistence, owner isolation, whole-file rollback and
+  fresh-upload retry and completed-filename rejection are now tested. Overlapping
+  exports, transaction identity and lifecycle handling remain open.
 
-These are source findings, not reproduced live imports. No application database
-or service was changed during this documentation review.
+These gaps are source findings, not live import results. The persistence tests use
+disposable PostgreSQL; no live application database or service was changed.
+
+## Detailed completion review — 30 November 2026
+
+This review records the earlier mapper-stage snapshot at `ffe4653` plus the
+uncommitted upload bridge and field mapper, when 245 tests passed. **C** means
+source-verified; **T** means reproduced with synthetic fixtures. The follow-up
+implementation above supersedes the missing-fund creation, missing transaction
+FK, first-item routing, per-chunk commit, print-only transaction-writer and random
+upload-identity findings below. Transaction persistence and fresh-upload retry are now verified as described
+above. The table retains the original review scope; other gaps remain.
+
+| Priority / area | Evidence and required completion |
+|---|---|
+| Critical: truthful completion | **T:** the real job reports `COMPLETED` and step write count 1 for a mapped row with matching mocked account/fund, despite having no portfolio tables or transaction repository. Both current writers only print. Implement and verify actual writes before treating Batch completion/write counts as business success. |
+| Critical: reader contract | **T:** a normal 16-column export header is processed as data and fails mapping. Validate header names/order (including missing/duplicate/extra columns), then consume it. **C:** Spring Batch 6.0.3 defaults to UTF-8, zero skipped lines and `SimpleRecordSeparatorPolicy`; define/test BOM handling, multiline quoted fields, malformed quoting, comments and zero-data files. Current tests cover quoted commas/quotes on a single physical line. |
+| Critical: account selection | **C:** `CoinRecordProcessor.process` finds the first owner account matching only `clientId`; V12 permits the same client ID under different broker names. Bind selection to the intended broker/account and reject ambiguity. Decide whether a missing account is rejected or created. The creation branch currently calls `matchingAccount.get()` on an empty Optional and never emits its new broker object; there is no broker writer. |
+| Critical: fund identity | **C:** `OwnedFundRepository.findByIsin` restricts ownership but uses `LIMIT 1`, with no broker/folio/plan matching. Define a unique fund identity, reject ambiguity and handle missing/`N/A` ISIN without silently selecting an unrelated fund. Every transaction needs the resolved fund ID. |
+| Critical: parent persistence | **C:** no branch calls `setMutualFundId` on its transaction output. New fund and transaction outputs are independent objects; saving the parent first will not assign the child's FK automatically. Persist the related outputs with explicit generated-key propagation and the same transaction. The launcher must register an owner-bound transaction repository. Keep SQL in `trade-repository`. |
+| Critical: repeated new parents | **I from the chunk/processor design:** multiple rows for one new fund in a chunk can each produce a new fund before any writer runs. Add transactional resolve-or-create semantics and a database uniqueness/concurrency strategy consistent with the chosen identity. An in-memory lookup alone does not protect concurrent processes. |
+| Critical: posting eligibility | **C:** the processor creates transaction output for every status, calls `TransactionType.valueOf` directly and combines date/time without null checks. The mapper deliberately preserves labels and missing typed values. Add explicit required-field, allowed-mode/status, date and decimal validation. Domain/DTO Bean Validation annotations are not invoked by this batch step. Existing portfolio summaries count stored transactions irrespective of status; incomplete orders must follow an approved posting policy. |
+| Critical: error privacy | **T:** malformed typed data is wrapped by `FlatFileItemReader` in `FlatFileParseException` containing the entire CSV row; the row appears in the Batch failure chain and logs despite safe mapper/HTTP messages. Sanitize at the reader/batch boundary before logging. The diagnostic run's JDBC exit message was truncated, so full-row metadata persistence was not established. Remove per-client/source-value logging in the processor as well. |
+| Required: database limits | **C:** amount is `numeric(18,2)`, units/NAV are `numeric(21,6)`, and destination columns have nullability/length rules. The mapper retains arbitrary decimal precision and blank typed values as null; validate scale/range/required values before writing and define explicit rounding, if any. Parsing does not authorize a record for posting. |
+| Required: duplicate/lifecycle behavior | **C:** every upload gets a new UUID; no active repository implements file replay, order identity, conflicting snapshots or `PROCESSING` to `COMPLETE` upserts. Implement database-backed identity and conflict handling before enabling retries. The retained `coin_order_identity` references `mutual_fund_order`; decide whether to restore that order/audit path or introduce a reviewed alternative. Do not restore the row/period tables removed by V15. |
+| Required: failure boundary/restart | **C:** the step uses chunks of 100. **I once writes exist:** an error after earlier committed chunks can leave a partial import. Choose documented chunk commits with replay-safe continuation, or a reviewed whole-file atomic design; validation before writing alone cannot undo a later database failure. Source files are currently deleted even after failure, and there is no restart API. Decide between retained-source restart and idempotent re-upload. |
+| Required: API/UI agreement | **C:** `CoinUploadForm` sends account/date-format/posting-policy/fund-override options that the endpoint ignores, and dereferences a JSON result after the endpoint returns 204 (`api.js` converts it to null). Agree one contract, enforce or reject supplied options, and return a receipt with actual inserted/updated/unchanged/rejected counts. Map input errors to chosen 4xx responses with record/field codes; current failed jobs become generic 500. `CoinCompletionListener` is still empty. |
+| Operational follow-up | **C:** one semaphore serializes all users within a REST process; it is not a distributed import lock. The current request waits synchronously. Benchmark realistic files and choose timeout/concurrency limits. Async execution, if required, needs durable file/context lifecycle and an owner-authorized status endpoint, not just an executor replacement. Coin CLI remains optional separate work; REST does not require it. |
+
+The original duplicate-parent and partial-commit scenarios above were inferred
+risks at the mapper-stage snapshot. Missing-fund rejection and whole-file transactions
+have since addressed them; actual persistence now has rollback tests. The three **T** diagnostics ran only in an isolated temporary
+copy; [verification](project-understanding/VERIFICATION.md#coin-field-mapper-and-detailed-review--30-november-2026)
+records their scope and logs.
+
+### Remaining import decisions
+
+Missing funds are now rejected and the file is one transaction. No master creation
+path is enabled. Remaining decisions:
+
+1. Define broker/account/folio/plan/ISIN identity and ambiguity handling.
+2. Confirm actual export header/date/time formats and normalization rules without
+   silently changing source facts. Current mapper accepts ISO formats only.
+3. Define eligible statuses, pending-order storage and transaction timestamp policy.
+4. Define duplicate identity, allowed lifecycle updates and conflicting-upload behavior.
+5. Define transaction-level replay for differently named files and operational recovery
+   for uncertain outcomes. Same-owner completed filenames are blocked; confirmed
+   rolled-back failures restart the same instance through a fresh whole-file upload.
+6. Choose reuse of V14/V15 order/audit tables or an explicit reviewed schema change.
+   Reusing the required 16-element `source_fields` snapshot needs raw typed tokens
+   alongside `CoinRecord`; parsed date/time/decimal values cannot reproduce every
+   original lexical form or whitespace.
+
+### Acceptance evidence still required
+
+- Unambiguous broker/account/folio/plan matching and posting eligibility. Existing-fund
+  persistence, ownership and missing-fund rollback have real PostgreSQL coverage;
+  matching across ambiguous folios/plans remains open.
+- Overlapping exports, multi-process concurrent imports, unchanged and conflicting
+  transactions, and permitted status transitions without duplicate portfolio effects.
+  Completed-filename rejection and owner-isolated filenames are already tested.
+- File/record validation, null and zero facts, precision/range boundaries, header/BOM/
+  multiline behavior, and structured errors without raw source values in logs.
+- Operational failure/uncertain-commit recovery and concurrency; database-constraint
+  failure across writer batches, fresh-upload retry and staging cleanup are tested.
+  Finish receipts that reflect committed records and never attempted writes.
+- A complete authenticated UI upload through the real job and repositories with the
+  selected options honored, useful errors and correct refreshed portfolio totals.
 
 ## Schema and verification
 
@@ -66,5 +265,6 @@ removes row/period tracking after preserving snapshots and counters. The retaine
 SQL tables have no current import repository. See [Coin schema notes](../coin-order-schema.md)
 and [migration guidance](../trade-repository/src/main/resources/db/migration/README.md).
 
-The 16 November Maven run passed 206 tests, including one Coin scan test; it does
-not verify CSV import, persistence, replay or V15 upgrades in this checkpoint.
+See [dated verification](project-understanding/VERIFICATION.md) for the upload checks
+and older reactor results. Real persistence is verified; full export/lifecycle/UI
+behavior remains incomplete.

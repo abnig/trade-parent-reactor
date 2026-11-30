@@ -80,8 +80,15 @@ There is no general optimistic locking or duplicate-submission key.
 
 Broker → fund → transaction/value records drive the portfolio. Status is descriptive
 and never excludes a transaction from calculations. There is no current order API,
-order repository or automatic lifecycle flow. Coin upload is a TODO; use the
-[Coin status guide](../COIN_BATCH_RUNBOOK.md), not the historical staging/import flow.
+order repository or automatic lifecycle flow. As of 30 November, Coin upload stages
+the file and launches the synchronous Coin job with the session owner. Field mapping
+and whole-file transaction handling are implemented. Missing funds are rejected;
+class-based writer routing saves transactions through the owner-scoped JDBC
+repository. Completed owner/filename job instances cannot run again. Confirmed
+rolled-back files use fresh staging and restart the same instance from record one;
+the staged path is non-identifying. Transaction identity/posting/lifecycle rules
+remain unfinished. See the
+[Coin status guide](../COIN_BATCH_RUNBOOK.md).
 
 ## Financial computations and provenance
 

@@ -45,6 +45,7 @@ dist/
 target/
 
 # IDE
+.settings/
 .idea/
 *.iml
 .vscode/

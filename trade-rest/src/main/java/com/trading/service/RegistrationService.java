@@ -39,6 +39,8 @@ public class RegistrationService {
 	}
 
 	public static class InvalidRegistrationException extends RuntimeException {
+		private static final long serialVersionUID = -2526556898668451488L;
+
 		public InvalidRegistrationException(String message) {
 			super(message);
 		}

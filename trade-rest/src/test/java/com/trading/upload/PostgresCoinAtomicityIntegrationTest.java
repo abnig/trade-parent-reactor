@@ -1,0 +1,131 @@
+package com.trading.upload;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import javax.sql.DataSource;
+
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.infrastructure.item.support.ClassifierCompositeItemWriter;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import com.trading.coin.batch.classifier.CoinRecordOutboundClassifier;
+import com.trading.coin.batch.config.CoinBatchConfiguration;
+import com.trading.coin.batch.model.outbound.BaseOutbound;
+import com.trading.model.MutualFund;
+import com.trading.model.MutualFundBrokerAccount;
+import com.trading.repository.MutualFundBrokerAccountRepository;
+import com.trading.repository.MutualFundRepository;
+import com.trading.support.PostgresTestDatabase;
+
+/** Verifies the production transaction boundary against PostgreSQL using a JDBC test writer. */
+class PostgresCoinAtomicityIntegrationTest {
+    @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"success", "missing-fund", "write-failure"})
+    void wholeFileCommitsOrRollsBackAcrossWriterBatches(String scenario) throws Exception {
+        var source = PostgresTestDatabase.dataSource("coin_upload_test");
+        var jdbc = new JdbcTemplate(source);
+        jdbc.execute("DROP SCHEMA public CASCADE");
+        jdbc.execute("CREATE SCHEMA public");
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V2__spring_batch_schema.sql")).execute(source);
+        jdbc.execute("CREATE TABLE atomic_probe (id INTEGER PRIMARY KEY, fund_id BIGINT NOT NULL)");
+        jdbc.update("INSERT INTO atomic_probe VALUES (0, 99)");
+        var probe = new Probe(source, scenario);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            var beans = context.getBeanFactory();
+            beans.registerSingleton("dataSource", source);
+            beans.registerSingleton("probe", probe);
+            var brokers = mock(MutualFundBrokerAccountRepository.class);
+            var account = new MutualFundBrokerAccount();
+            account.setId(10L);
+            account.setAccountId("SYNTHETIC");
+            when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(account));
+            beans.registerSingleton("brokers", brokers);
+            var funds = mock(MutualFundRepository.class);
+            var fund = new MutualFund();
+            fund.setMutualFundId(99L);
+            fund.setBrokerAccountId(10L);
+            when(funds.findByIsin(anyString())).thenAnswer(call ->
+                    "MISSING".equals(call.getArgument(0)) ? Optional.empty() : Optional.of(fund));
+            beans.registerSingleton("funds", funds);
+            context.register(CoinBatchConfiguration.class, JdbcWriters.class);
+            context.refresh();
+            String csv = IntStream.rangeClosed(1, 251).mapToObj(i -> "SYNTHETIC,"
+                    + (scenario.equals("missing-fund") && i == 151 ? "MISSING" : "TESTISIN")
+                    + ",Example,Direct,BUY,001,2026-11-30,10:00:00,0001,10,1,10,COMPLETE," + i + ",example,tag\n")
+                    .collect(Collectors.joining());
+            Path input = Files.writeString(directory.resolve("input.csv"), csv);
+            var execution = context.getBean(JobOperator.class).start(
+                    context.getBean(CoinBatchConfiguration.JOB_NAME, Job.class), new JobParametersBuilder()
+                            .addString("inputFile", input.toString()).addLong("LOGGED_IN_USER", 42L).toJobParameters());
+            boolean success = scenario.equals("success");
+            assertThat(execution.getStatus()).isEqualTo(success ? BatchStatus.COMPLETED : BatchStatus.FAILED);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM atomic_probe", Integer.class)).isEqualTo(success ? 252 : 1);
+            assertThat(jdbc.queryForObject("SELECT fund_id FROM atomic_probe WHERE id=0", Long.class)).isEqualTo(99L);
+            assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution", String.class))
+                    .isEqualTo(success ? "COMPLETED" : "FAILED");
+            assertThat(probe.inserted).isEqualTo(success ? 251 : scenario.equals("missing-fund") ? 100 : 151);
+            assertThat(execution.getStepExecutions()).singleElement().satisfies(step -> {
+                assertThat(step.getCommitCount()).isEqualTo(success ? 1 : 0);
+                assertThat(step.getRollbackCount()).isEqualTo(success ? 0 : 1);
+            });
+        }
+    }
+
+    private static class Probe {
+        final DataSource source;
+        final String scenario;
+        int inserted;
+        Probe(DataSource source, String scenario) { this.source = source; this.scenario = scenario; }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class JdbcWriters {
+        @Bean
+        ClassifierCompositeItemWriter<BaseOutbound> coinOutboundWriter(Probe probe) {
+            var composite = new ClassifierCompositeItemWriter<BaseOutbound>();
+            composite.setClassifier(new CoinRecordOutboundClassifier(chunk -> {
+                throw new AssertionError("No fund creation expected");
+            }, chunk -> {
+                var jdbc = new JdbcTemplate(probe.source);
+                for (var txn : chunk) {
+                    jdbc.update("INSERT INTO atomic_probe VALUES (?, ?)",
+                            Integer.parseInt(txn.getExchangeOrderId()), txn.getMutualFundId());
+                    probe.inserted++;
+                    if (probe.scenario.equals("write-failure") && probe.inserted == 151) {
+                        throw new IOException("Synthetic write failure");
+                    }
+                }
+                try (var connection = probe.source.getConnection(); var statement = connection.createStatement();
+                        var rows = statement.executeQuery("SELECT COUNT(*) FROM atomic_probe")) {
+                    rows.next();
+                    assertThat(rows.getInt(1)).isEqualTo(1);
+                }
+            }));
+            return composite;
+        }
+    }
+}

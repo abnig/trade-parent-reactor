@@ -1,10 +1,250 @@
 # Verification evidence and limits
 
-Verification baseline: `5c2ec5c` plus the batch module split, tested before publication,
+Batch split verification baseline: `5c2ec5c` plus the module split, tested before publication,
 branch `feature/coin-batch-zerodha-upload`.
 Results below are dated execution records, not assertions about a running deployment.
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
+
+## Coin filename job identity — 30 November 2026
+
+At `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`, plus the
+existing uncommitted Coin work, the user selected the original filename as an
+identifying Spring Batch parameter. Existing staged and concurrent changes remain
+preserved. This supersedes the prior UUID identity and disabled-restart configuration.
+
+- **C:** The launcher now identifies an instance by job name, `LOGGED_IN_USER` and
+  normalized original `filename`. `inputFile` is non-identifying; `uploadId` is gone.
+  REST stages to a server-generated path and passes the filename separately. Invalid
+  basenames produce 400; native completed/running/unsafe restart exceptions become
+  safe HTTP 409. No repository/schema change or metadata backfill was made.
+- **C/T:** Failed uploads can restart the same instance through fresh staging. The
+  reader disables saved-position recovery so a rolled-back file starts at record
+  one. Completed filenames are blocked even when the second request has new bytes.
+  This does not implement overlapping-export deduplication or status transitions.
+- **T:** The focused suite passed **34 cases (3 core, 31 REST)**. Log:
+  `/tmp/coin-filename-focused.log`. The Batch 6 identifying-parameter collection
+  assertion was corrected during compilation. The sandbox then blocked Mockito
+  attachment; the permitted rerun passed. Workspace JaCoCo exception-class mismatch
+  warnings were absent from the fresh full build below.
+- **T:** Fresh-copy `mvn -o verify -Pdev` passed all nine reactor projects and
+  **284 tests (41 core, 4 CLI, 239 REST), zero failures/errors/skips** at
+  `/private/tmp/coin-filename-verify-6jd5e_73`. All 239 captured POM/source/resource
+  fingerprints matched the working checkout; no JaCoCo class-mismatch warnings.
+  Log: `/tmp/coin-filename-full-verify.log`; manifest:
+  `/private/tmp/coin-filename-verification.json`.
+
+[Production-path PostgreSQL tests](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java)
+now contain 17 cases. New checks verify:
+
+- Completed same-owner filename, including Unix/Windows path variants, returns 409
+  with no second execution or insert; metadata records only owner/filename as
+  identifying parameters and the staged path as non-identifying.
+- The same filename works independently for another authenticated owner.
+- Failed-file retries use a new staged path and a second execution of the same
+  instance, retain whole-file rollback and begin at row one. Subsequent completion
+  prevents another upload under that identity.
+- Synthetic existing STARTED, UNKNOWN and ABANDONED metadata states are rejected;
+  these are state-transition checks, not a distributed concurrency/race test.
+- Different filenames still create separate instances; overlapping rows and
+  repeated rows within one file remain duplicate inserts.
+
+[Upload service tests](../../trade-rest/src/test/java/com/trading/upload/ZerodhaTransactionUploadServiceTest.java)
+cover basename forwarding, invalid names, safe conflict mapping, cleanup and slot
+release; [endpoint tests](../../trade-rest/src/test/java/com/trading/upload/CoinUploadEndpointTest.java)
+verify HTTP 409 through the security/MVC/service path with a mocked launcher.
+[Reader tests](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinCsvReaderTest.java)
+verify that an existing saved read position cannot skip rows on a whole-file retry.
+
+The protection depends on retained Batch metadata and does not backfill executions
+created with the old random identity. Transaction identity, lifecycle updates,
+header/posting validation and UI receipts remain incomplete. No live application
+service/database/migration was changed; UI tests were not rerun because UI source
+is unchanged. See [filename contract](../COIN_BATCH_RUNBOOK.md#filename-job-identity).
+
+## Coin real portfolio persistence — 30 November 2026
+
+Baseline `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`, plus
+previous uncommitted upload/mapping/atomicity work. The user requested completion
+of the transaction writer and real persistence verification (review items 1 and 7).
+Staged changes and concurrent IDE/exception housekeeping were preserved.
+
+- **C:** `CoinRecordMutualFundTxnWriter` now calls the injected owner-scoped
+  `MutualFundTxnRepository.save` for every output. The isolated launcher registers
+  `repositories.transactions(ownerUserId)`, using the host datasource/file transaction.
+  Existing repository SQL and contracts are unchanged. Database errors are sanitized
+  with `CoinBatchFailure` and rethrown so Batch rolls back without the raw DB cause.
+- **C/T:** The job disables Batch restart. Staged files are deleted after completion;
+  confirmed rolled-back failures use a fresh whole-file upload. The configuration
+  test checks non-restartability; PostgreSQL tests verify corrected-file retry and
+  identical-file retry after creating the previously missing fund, with no remnants
+  from the failed execution.
+- **T:** Focused writer/job/persistence checks passed **16 cases** (5 core, 11 REST).
+  Log: `/tmp/coin-persistence-focused.log`. The first sandbox run was blocked by
+  Mockito agent attachment; the permitted rerun passed. That workspace run emitted
+  three JaCoCo class-mismatch warnings for IDE-edited exception classes; the fresh
+  full run below resolved the coverage mismatch.
+- **T:** `mvn -o verify -Pdev` passed all nine reactor projects and **273 tests
+  (40 core, 4 CLI, 229 REST), zero failures/errors/skips** in fresh copy
+  `/private/tmp/coin-persistence-verify-ka4uoicb`. No generated output was copied in,
+  no JaCoCo class-mismatch warnings occurred, and all 238 captured POM/source/resource
+  fingerprints matched the working checkout afterward. Log:
+  `/tmp/coin-persistence-full-verify.log`; manifest:
+  `/private/tmp/coin-persistence-verification.json`.
+
+[`CoinRecordMutualFundTxnWriterTest`](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinRecordMutualFundTxnWriterTest.java)
+checks ordered repository delegation and immediate safe failure propagation.
+[`PostgresCoinPersistenceIntegrationTest`](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java)
+contains **10 cases** using actual portfolio repositories, the actual writer and
+job, bounded staging and multipart controller, without portfolio/persistence mocks:
+
+- BUY/SELL fields, exact decimals/timestamp/text, generated IDs, same client/ISIN
+  across two owners, and ignored spoofed owner parameters.
+- 251 input rows commit once into real portfolio tables while prior records survive.
+- Missing fund/malformed date at row 151 roll back 100 prior writes; a genuine
+  PostgreSQL NOT NULL failure at row 151 rolls back 150 prior successful inserts.
+  Identity-sequence advancement proves the late database path was reached. Corrected
+  re-upload starts over and commits exactly the intended rows.
+- An identical failed file succeeds after master reconciliation; missing-fund rejection
+  never creates that master automatically. Staging is removed after both outcomes.
+- Foreign-only funds are rejected; directly forged foreign fund IDs fail the real
+  writer/repository ownership predicate and roll back earlier valid writes.
+- Duplicate rows and repeated successful uploads **currently insert duplicates**.
+  These are characterization tests of the separate item-5 gap, not duplicate
+  prevention or replay-safety acceptance tests.
+
+The test schema uses actual migrations V2, V3, V5, V6 and V9–V13 for the Batch and
+portfolio tables. It does not validate full application migration installation or
+activate retained V14/V15 Coin audit repositories. Existing security tests separately
+cover the filter chain; the new multipart tests use an authenticated principal in
+standalone MVC. Posting eligibility, headers, ambiguous fund identity, parse-error
+privacy, duplicate protection/lifecycle updates and the UI receipt remain incomplete.
+UI source was unchanged and UI tests were not rerun. No live application database,
+service, deployment, migration, commit or push was changed.
+
+## Coin classification and whole-file atomicity — 30 November 2026
+
+Baseline `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`, plus
+uncommitted upload/mapper work and this follow-up. Preserved staged changes and
+concurrent IDE/exception housekeeping. The user selected missing-fund rejection,
+runtime class-based Spring writer dispatch and whole-file atomicity.
+
+- **T:** 18 focused cases passed in `CoinRecordWriterTest`, `CoinRecordProcessorTest`,
+  `CoinFileAtomicityIntegrationTest` and `CoinUploadJobIntegrationTest`. Log:
+  `/tmp/coin-atomic-focused.log`. A test fixture constructor was corrected for Batch 6;
+  the sandbox then blocked Mockito attachment. The permitted rerun passed.
+- **T:** Fresh-copy `mvn -o verify -Pdev` passed all nine reactor projects and
+  **261 tests (38 core, 4 CLI, 219 REST), zero failures/errors/skips** at
+  `/private/tmp/coin-atomic-verify-n52q80_a`. Log: `/tmp/coin-atomic-full-verify.log`.
+  All 236 captured POM/source/resource fingerprints matched the working checkout;
+  no JaCoCo class-mismatch warnings were reported. Snapshot manifest:
+  `/private/tmp/coin-atomic-verification.json`.
+- **T:** [Processor tests](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinRecordProcessorTest.java)
+  verify missing-account/fund rejection, existing fund-ID and source-field linkage,
+  and rejection of funds attached to a different account or without a persistent ID.
+  [Writer tests](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinRecordWriterTest.java)
+  cover mixed output lists, every element, subclasses, empty lists and null/unknown
+  types without partial delegation of an invalid batch.
+- **T:** [H2 atomicity tests](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinFileAtomicityIntegrationTest.java)
+  run the real reader, mapper, processor, classifier and configured tasklet step.
+  A 251-row file flushes 100/100/51 and commits once. Missing fund or malformed
+  row 151, a checked writer exception after 151 inserts, and a stop after the first
+  write all roll back the file. Existing data survives; failed/stopped metadata
+  remains. Independent connections cannot see the earlier batches before commit.
+- **T:** [PostgreSQL atomicity tests](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinAtomicityIntegrationTest.java)
+  verify the 251-row success and late missing-fund/checked-writer-failure scenarios
+  against disposable PostgreSQL, including one commit or one rollback, preservation
+  of prior data, independent-connection visibility and durable execution status.
+
+Atomicity tests use transactional JDBC probe writers and mocked master lookups;
+production fund/transaction writers still only print. No real portfolio import,
+posting eligibility, complete fund identity, replay/restart or UI receipt is claimed.
+Delegates must join the step datasource/transaction; external effects and independent
+commits are outside this boundary. UI source was unchanged and UI tests were not
+rerun. No live application database, service, migration, commit or push was changed.
+See [current contract](../COIN_BATCH_RUNBOOK.md#missing-funds-runtime-routing-and-whole-file-atomicity).
+
+## Coin field mapper and detailed review — 30 November 2026
+
+Baseline `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`, plus
+the uncommitted upload bridge and mapper. Existing staged work and concurrent IDE/
+source housekeeping were preserved. Only the mapper, parsing tests and stale test
+comments changed in application/test source during this task.
+
+- **T:** Focused `CoinRecordFieldSetMapperTest` (17 cases) and `CoinCsvReaderTest`
+  (1 case) passed. They cover every field, exact decimals, text/leading-zero fidelity,
+  valid/invalid ISO dates/times, blanks, safe aggregated field errors and configured
+  tokenizer behavior with quoted commas/quotes and trailing empty fields.
+- **T:** `mvn -o verify -Pdev` passed all nine reactor projects and **245 tests
+  (25 core, 4 CLI, 216 REST), zero failures/errors/skips** in a fresh source copy at
+  `/private/tmp/coin-field-mapper-verify-nactc9fr`. No generated output was copied in;
+  all 232 captured POM/source/resource fingerprints matched the working checkout.
+  Log: `/tmp/coin-field-mapper-full-verify.log`. Focused log: `/tmp/coin-field-mapper-tests.log`.
+- **T, separate review diagnostics:** Three temporary tests in the isolated copy
+  verified that matching mocked account/fund rows can yield `COMPLETED` with no
+  portfolio tables/writes, an export header is treated as data, and a malformed CSV
+  row appears in the real Batch failure chain/logs. H2 contained only V2 Batch tables;
+  portfolio lookups were mocked and production reader/mapper/processor/writers ran.
+  These probes are not committed repository tests and are not included in 245.
+  Log: `/tmp/coin-detailed-review-probes.log`; temporary source:
+  `/private/tmp/coin-field-mapper-verify-nactc9fr/trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinDetailedReviewProbeTest.java`.
+  The initial probe expected the raw row in the JDBC exit message, but that message
+  was truncated; the corrected assertion checks the failure chain, and logs separately
+  confirm the row. Full-row JDBC metadata persistence is not claimed.
+
+The mapper does not implement headers, required-field/posting validation or database
+writes. The full run still covers the known missing-account failure, not successful
+portfolio import. UI source was unchanged and UI tests were not rerun. No live
+application data, migrations or services were changed. See the [detailed completion
+review](../COIN_BATCH_RUNBOOK.md#detailed-completion-review--30-november-2026).
+
+## Coin upload-to-job integration — 30 November 2026
+
+Baseline `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`,
+plus the upload integration. Existing staged ignore/documentation changes were
+preserved. Concurrent IDE preferences and exception serialization/formatting edits
+were also preserved; the tested copy includes the source edits present at capture.
+
+- **T:** `mvn -o clean verify -Pdev` passed all nine reactor projects and **227 tests
+  (7 core, 4 CLI, 216 REST), zero failures/errors/skips** in the isolated source copy
+  `/private/tmp/coin-upload-integration-verify-__37gwc3`. All 231 captured POM/source/
+  resource fingerprints matched the working checkout afterward. No JaCoCo class
+  mismatch warnings were reported. Log: `/tmp/coin-upload-integration-full-verify.log`.
+- **T:** [CoinUploadJobIntegrationTest](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinUploadJobIntegrationTest.java)
+  exercises the real job/step/reader with processing/writing doubles for successful
+  completion, listener parameter propagation, owner-bound launch, unique executions,
+  production scaffold failure, and host datasource survival. H2 uses the V2 schema.
+- **T:** [CoinRecordWriterTest](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinRecordWriterTest.java)
+  verifies ordered multi-output dispatch and rejection of unsupported output types.
+- **T:** [ZerodhaTransactionUploadServiceTest](../../trade-rest/src/test/java/com/trading/upload/ZerodhaTransactionUploadServiceTest.java)
+  covers unique staging, bounded streaming, partial-file cleanup, safe failures and
+  concurrency-slot release. [CoinUploadEndpointTest](../../trade-rest/src/test/java/com/trading/upload/CoinUploadEndpointTest.java)
+  uses actual REST/security/staging with a mocked launcher: session owner cannot be
+  overridden, CSRF/authentication are enforced, and completion/errors map to HTTP.
+- **T:** [PostgresCoinUploadIntegrationTest](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinUploadIntegrationTest.java)
+  runs multipart controller → staging → real Coin launcher/job against disposable
+  PostgreSQL V2 Batch metadata, with mocked portfolio repositories. It verifies the
+  unfinished processor produces `FAILED` metadata and HTTP 500, the owner/path job
+  parameters are recorded, and staged input is removed. This is failure propagation,
+  not successful import/persistence validation.
+
+The initial sandbox attempt could not attach Mockito's JVM agent; the permitted
+rerun passed after test-fixture fixes. Application UI tests were not rerun because
+UI code is unchanged. The old options/JSON-receipt UI remains incompatible with
+the file-only 204 bridge. Mapping, portfolio writes, replay/restart and lifecycle
+behavior remain unfinished. No live service, application database or schema was
+changed. The [Coin guide](../COIN_BATCH_RUNBOOK.md) records the implemented contract.
+
+## Repository ignore rules — 30 November 2026
+
+Baseline `ffe4653103adaafe91597a054076987d9836713d` on `main`, with existing
+batch-parent ignore edits and untracked batch-child/coverage ignore files preserved.
+The root [`.gitignore`](../../.gitignore) now ignores `.settings/` at every depth;
+the existing `target/` rule already covers every module. **T:** `git check-ignore
+--no-index -v` passed 19 existing/synthetic directory probes. **C:** `git ls-files`
+found 14 already-tracked `.settings` files and no tracked `target` files; ignore
+rules do not untrack existing files. Application tests/builds were not rerun for
+this ignore/documentation change.
 
 ## Batch parent/core/CLI split — 30 November 2026
 

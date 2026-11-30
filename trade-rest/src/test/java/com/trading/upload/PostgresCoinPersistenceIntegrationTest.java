@@ -1,0 +1,346 @@
+package com.trading.upload;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.batch.infrastructure.item.Chunk;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.unit.DataSize;
+
+import com.trading.coin.batch.model.outbound.MutualFundTxnOutbound;
+import com.trading.coin.batch.writer.CoinRecordMutualFundTxnWriter;
+import com.trading.coin.service.CoinTransactionUploadJobService;
+import com.trading.controller.MutualFundTxnController;
+import com.trading.exception.GlobalExceptionHandler;
+import com.trading.model.LoginAccount;
+import com.trading.model.MutualFund;
+import com.trading.model.MutualFundBrokerAccount;
+import com.trading.model.enums.TransactionType;
+import com.trading.repository.PageRequest;
+import com.trading.repository.impl.JdbcUserPortfolioRepositoryFactory;
+import com.trading.security.AccountPrincipal;
+import com.trading.support.PostgresTestDatabase;
+import com.trading.validation.MutualFundReferenceValidator;
+
+/** Multipart -> staging -> production job/reader/processor/writer -> real owner-scoped SQL. */
+class PostgresCoinPersistenceIntegrationTest {
+    @TempDir Path directory;
+    private JdbcTemplate jdbc;
+    private JdbcUserPortfolioRepositoryFactory repositories;
+    private MockMvc mvc;
+    private long ownedFund;
+    private long foreignFund;
+
+    @BeforeEach
+    void setup() {
+        var source = PostgresTestDatabase.dataSource("coin_upload_test");
+        jdbc = new JdbcTemplate(source);
+        jdbc.execute("DROP SCHEMA public CASCADE");
+        jdbc.execute("CREATE SCHEMA public");
+        // Real migrations for Batch metadata and every portfolio column/constraint used here.
+        var scripts = List.of("V2__spring_batch_schema.sql", "V3__application_schema.sql", "V5__create_app_user.sql",
+                "V6__portfolio_ownership.sql", "V9__mutual_fund_orders.sql", "V10__move_folio_to_mutual_fund.sql",
+                "V11__move_order_metadata_to_transactions.sql", "V12__unique_broker_account_per_owner.sql",
+                "V13__relax_mutual_fund_isin_length.sql");
+        var populator = new ResourceDatabasePopulator();
+        scripts.forEach(name -> populator.addScript(new ClassPathResource("db/migration/" + name)));
+        populator.execute(source);
+        jdbc.update("INSERT INTO users (id, username, email, password) VALUES (42, 'synthetic-owner', 'owner@example.invalid', 'unused'), (43, 'synthetic-other', 'other@example.invalid', 'unused')");
+        repositories = new JdbcUserPortfolioRepositoryFactory(jdbc);
+        // The foreign record comes first, with the same client ID and ISIN as this owner's record.
+        foreignFund = createFund(43, "SYNTHETIC", "TESTISIN");
+        ownedFund = createFund(42, "SYNTHETIC", "TESTISIN");
+        repositories.transactions(42).save(transaction(ownedFund, "prior-owned"));
+        repositories.transactions(43).save(transaction(foreignFund, "prior-foreign"));
+        var service = new ZerodhaTransactionUploadService(directory, DataSize.ofMegabytes(1),
+                new CoinTransactionUploadJobService(source, repositories));
+        mvc = MockMvcBuilders.standaloneSetup(new MutualFundTxnController(repositories.transactions(42),
+                new MutualFundReferenceValidator(repositories.brokers(42), repositories.funds(42)), service))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        var principal = new AccountPrincipal(new LoginAccount(42L, "synthetic-owner", "unused",
+                true, true, true, true, Set.of("ROLE_USER")));
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
+    }
+
+    @AfterEach
+    void clearPrincipal() { SecurityContextHolder.clearContext(); }
+
+    @Test
+    void multipartUploadPersistsBuyAndSellWithExactFactsForTheSessionOwner() throws Exception {
+        String csv = row(1) + row(2).replace(",BUY,", ",SELL,");
+        upload(csv, 204);
+        var rows = repositories.transactions(42).findByMutualFundId(ownedFund, new PageRequest(0, 100));
+        assertThat(rows).hasSize(3);
+        var buy = rows.stream().filter(txn -> "00001".equals(txn.getExchangeOrderId())).findFirst().orElseThrow();
+        assertThat(buy.getMutualFundTxnId()).isPositive();
+        assertThat(buy.getMutualFundId()).isEqualTo(ownedFund);
+        assertThat(buy.getTransactionType()).isEqualTo(TransactionType.BUY);
+        assertThat(buy.getAmount()).isEqualByComparingTo("123.45");
+        assertThat(buy.getUnits()).isEqualByComparingTo("1.234567");
+        assertThat(buy.getAvgPrice()).isEqualByComparingTo("100.123456");
+        assertThat(buy.getTxnDate()).isEqualTo(LocalDateTime.of(2026, 11, 30, 10, 11, 12));
+        assertThat(buy.getStatus()).isEqualTo("COMPLETE");
+        assertThat(buy.getSettlementId()).isEqualTo("00001");
+        assertThat(buy.getRemarks()).isEqualTo("synthetic, remark");
+        assertThat(buy.getTag()).isEqualTo("{\"tag\":\"sample\"}");
+        assertThat(buy.getCreateDate()).isNotNull();
+        assertThat(buy.getUpdateDate()).isNotNull();
+        assertThat(rows).anySatisfy(txn -> {
+            assertThat(txn.getExchangeOrderId()).isEqualTo("00002");
+            assertThat(txn.getTransactionType()).isEqualTo(TransactionType.SELL);
+        });
+        assertUnchangedMastersAndForeignData();
+        assertLastExecution("COMPLETED", 1, 0);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void a251RowFileCommitsAllActualPortfolioRowsOnce() throws Exception {
+        upload(file(251, PostgresCoinPersistenceIntegrationTest::row), 204);
+        assertThat(repositories.transactions(42).count()).isEqualTo(252);
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT exchange_order_id) FROM mutual_fund_txn WHERE mutual_fund_id=?", Long.class, ownedFund))
+                .isEqualTo(252);
+        assertLastExecution("COMPLETED", 1, 0);
+        assertThat(jdbc.queryForObject("SELECT write_count FROM batch_step_execution", Long.class)).isEqualTo(251);
+        assertUnchangedMastersAndForeignData();
+        assertStagingRemoved();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing-fund", "malformed-date", "database-null"})
+    void lateFailureRollsBackRealInsertsAndCorrectedReuploadStartsFromTheBeginning(String failure) throws Exception {
+        long before = sequenceValue();
+        String csv = file(251, i -> i != 151 ? row(i) : switch (failure) {
+            case "missing-fund" -> row(i).replace("TESTISIN", "MISSING");
+            case "malformed-date" -> row(i).replace("2026-11-30", "bad-date");
+            default -> row(i).replace(",123.45,", ",,"); // Actual PostgreSQL NOT NULL failure in batch two.
+        });
+        upload(csv, 500);
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(sequenceValue() - before).isEqualTo(failure.equals("database-null") ? 151 : 100);
+        assertLastExecution("FAILED", 0, 1);
+        assertUnchangedMastersAndForeignData();
+        assertStagingRemoved();
+        if (failure.equals("database-null")) {
+            assertThat(jdbc.queryForObject("SELECT exit_message FROM batch_step_execution", String.class))
+                    .contains("COIN_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE")
+                    .doesNotContain("Failing row contains", "synthetic, remark");
+        }
+
+        upload(file(251, PostgresCoinPersistenceIntegrationTest::row), 204);
+        assertThat(repositories.transactions(42).count()).isEqualTo(252);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_instance", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT status FROM batch_job_execution ORDER BY job_execution_id", String.class))
+                .containsExactly("FAILED", "COMPLETED");
+        assertLastExecution("COMPLETED", 1, 0);
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT parameter_value) FROM batch_job_execution_params WHERE parameter_name='inputFile'", Integer.class)).isEqualTo(2);
+        upload(row(1), 409);
+        assertThat(repositories.transactions(42).count()).isEqualTo(252);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void fixingMissingMasterAllowsReuploadOfTheSameFileWithoutPartialDuplicates() throws Exception {
+        String csv = file(151, i -> i == 151 ? row(i).replace("TESTISIN", "NEWISIN") : row(i));
+        upload(csv, 500);
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        var fund = new MutualFund();
+        fund.setBrokerAccountId(repositories.funds(42).findById(ownedFund).getBrokerAccountId());
+        fund.setMutualFundName("Reconciled synthetic fund");
+        fund.setIsin("NEWISIN");
+        long newFund = repositories.funds(42).save(fund).getMutualFundId();
+        upload(csv, 204);
+        assertThat(repositories.transactions(42).count()).isEqualTo(152);
+        assertThat(repositories.transactions(42).countByMutualFundId(newFund)).isEqualTo(1);
+        assertThat(repositories.transactions(42).countByMutualFundId(ownedFund)).isEqualTo(151);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void aForeignOnlyFundCannotBeSelectedOrWrittenByTheUpload() throws Exception {
+        createFund(43, "OTHER-ACCOUNT", "FOREIGN-ONLY");
+        upload(file(151, i -> i == 151 ? row(i).replace("TESTISIN", "FOREIGN-ONLY") : row(i)), 500);
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("FAILED", 0, 1);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void realWriterAndRepositoryRejectForgedForeignFundIdsAndRollBackPriorWrites() {
+        var writer = new CoinRecordMutualFundTxnWriter(repositories.transactions(42));
+        var transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> writer.write(new Chunk<>(
+                transaction(ownedFund, "valid"), transaction(foreignFund, "forged")))))
+                .hasMessage("COIN_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"synthetic.csv", "../../synthetic.csv", "C:\\fakepath\\synthetic.csv"})
+    void completedFilenameIsRejectedEvenWithDifferentBytesAndNewStaging(String filename) throws Exception {
+        upload(row(1), 204);
+        long sequence = sequenceValue();
+        upload(filename, row(2), 409);
+        assertThat(repositories.transactions(42).count()).isEqualTo(2);
+        assertThat(sequenceValue()).isEqualTo(sequence);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_instance", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_execution", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT parameter_name FROM batch_job_execution_params WHERE identifying='Y' ORDER BY parameter_name", String.class))
+                .containsExactly("LOGGED_IN_USER", "filename");
+        assertThat(jdbc.queryForObject("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='filename'", String.class))
+                .isEqualTo("synthetic.csv");
+        assertThat(jdbc.queryForObject("SELECT identifying FROM batch_job_execution_params WHERE parameter_name='inputFile'", String.class))
+                .isEqualTo("N");
+        assertUnchangedMastersAndForeignData();
+        assertStagingRemoved();
+    }
+
+    @Test
+    void differentFilenameCreatesANewInstanceButDoesNotDeduplicateOverlappingRows() throws Exception {
+        upload(row(1), 204);
+        upload("another.csv", row(1), 204);
+        assertThat(repositories.transactions(42).count()).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_instance", Integer.class)).isEqualTo(2);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void duplicateRowsWithinOneFileStillRequireTransactionLevelIdentity() throws Exception {
+        upload(row(1) + row(1), 204);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE mutual_fund_id=? AND exchange_order_id='00001'",
+                Integer.class, ownedFund)).isEqualTo(2);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void theSameFilenameIsIndependentForEachAuthenticatedOwner() throws Exception {
+        upload(row(1), 204);
+        var principal = new AccountPrincipal(new LoginAccount(43L, "synthetic-other", "unused",
+                true, true, true, true, Set.of("ROLE_USER")));
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
+        upload(row(1), 204);
+        upload(row(1), 409);
+        assertThat(repositories.transactions(42).count()).isEqualTo(2);
+        assertThat(repositories.transactions(43).count()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_instance", Integer.class)).isEqualTo(2);
+        assertStagingRemoved();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STARTED", "UNKNOWN", "ABANDONED"})
+    void runningOrUnsafeInstanceCannotBeRelaunched(String existingStatus) throws Exception {
+        upload(row(1).replace("TESTISIN", "MISSING"), 500);
+        // Synthetic metadata states exercise Spring Batch's restart checks without a live service.
+        jdbc.update("UPDATE batch_job_execution SET status=?", existingStatus);
+        upload(row(1), 409);
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM batch_job_execution", Integer.class)).isEqualTo(1);
+        assertStagingRemoved();
+    }
+
+    private void upload(String csv, int expectedStatus) throws Exception {
+        upload("synthetic.csv", csv, expectedStatus);
+    }
+
+    private void upload(String filename, String csv, int expectedStatus) throws Exception {
+        var file = new MockMultipartFile("file", filename, "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+        mvc.perform(multipart("/api/mutual-fund-txns/zerodha-upload").file(file)
+                        .param("ownerUserId", "43").param("LOGGED_IN_USER", "43"))
+                .andExpect(status().is(expectedStatus));
+    }
+
+    private long createFund(long owner, String client, String isin) {
+        var account = new MutualFundBrokerAccount();
+        account.setBrokerName("Zerodha Coin");
+        account.setAccountId(client);
+        repositories.brokers(owner).save(account);
+        var fund = new MutualFund();
+        fund.setBrokerAccountId(account.getId());
+        fund.setMutualFundName("Synthetic fund");
+        fund.setIsin(isin);
+        fund.setPlan("Direct");
+        fund.setFolioNumber("0001");
+        return repositories.funds(owner).save(fund).getMutualFundId();
+    }
+
+    private void assertUnchangedMastersAndForeignData() {
+        assertThat(repositories.brokers(42).count()).isEqualTo(1);
+        assertThat(repositories.funds(42).count()).isEqualTo(1);
+        assertThat(repositories.funds(42).findById(ownedFund).getFolioNumber()).isEqualTo("0001");
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertThat(repositories.transactions(43).findAll(new PageRequest(0, 10))).singleElement()
+                .satisfies(txn -> assertThat(txn.getExchangeOrderId()).isEqualTo("prior-foreign"));
+    }
+
+    private void assertLastExecution(String expected, int commits, int rollbacks) {
+        assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution ORDER BY job_execution_id DESC LIMIT 1", String.class)).isEqualTo(expected);
+        assertThat(jdbc.queryForObject("SELECT commit_count FROM batch_step_execution ORDER BY step_execution_id DESC LIMIT 1", Integer.class)).isEqualTo(commits);
+        assertThat(jdbc.queryForObject("SELECT rollback_count FROM batch_step_execution ORDER BY step_execution_id DESC LIMIT 1", Integer.class)).isEqualTo(rollbacks);
+        assertThat(jdbc.queryForList("SELECT DISTINCT parameter_value FROM batch_job_execution_params WHERE parameter_name='LOGGED_IN_USER'", String.class)).containsExactly("42");
+    }
+
+    private void assertStagingRemoved() throws Exception {
+        try (var files = Files.list(directory)) { assertThat(files).isEmpty(); }
+        for (String path : jdbc.queryForList("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='inputFile'", String.class)) {
+            assertThat(Path.of(path)).doesNotExist();
+        }
+    }
+
+    private long sequenceValue() {
+        return jdbc.queryForObject("SELECT last_value FROM mutual_fund_txn_mutual_fund_txn_id_seq", Long.class);
+    }
+
+    private static MutualFundTxnOutbound transaction(long fund, String order) {
+        var txn = new MutualFundTxnOutbound();
+        txn.setMutualFundId(fund);
+        txn.setTransactionType(TransactionType.BUY);
+        txn.setTxnDate(LocalDateTime.of(2026, 11, 29, 10, 0));
+        txn.setAmount(new BigDecimal("10.00"));
+        txn.setUnits(BigDecimal.ONE);
+        txn.setAvgPrice(BigDecimal.TEN);
+        txn.setStatus("COMPLETE");
+        txn.setExchangeOrderId(order);
+        return txn;
+    }
+
+    private static String file(int rows, IntFunction<String> mapper) {
+        return IntStream.rangeClosed(1, rows).mapToObj(mapper).collect(Collectors.joining());
+    }
+
+    private static String row(int i) {
+        return "SYNTHETIC,TESTISIN,Example,Direct,BUY,00001,2026-11-30,10:11:12,0001,123.45,1.234567,100.123456,COMPLETE,"
+                + String.format("%05d", i) + ",\"synthetic, remark\",\"{\"\"tag\"\":\"\"sample\"\"}\"\n";
+    }
+}
