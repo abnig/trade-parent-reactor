@@ -1,52 +1,32 @@
 package com.trading.upload;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Locale;
-import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
+import org.springframework.util.unit.DataSize;
 
-/** Stages source files only; it deliberately does not parse or persist transactions. */
+/**
+ * File-only requests retain staging compatibility; explicit options run the
+ * isolated Coin job.
+ */
 @Service
 public class ZerodhaTransactionUploadService {
 
-    private final Path stagingDirectory;
+	private final Path stagingDirectory;
+	private final Path coinDirectory;
+	private final int maximumBytes;
+	private final Semaphore importSlot = new Semaphore(1);
 
-    public ZerodhaTransactionUploadService(
-            @Value("${app.upload.zerodha-transactions-directory}") Path stagingDirectory) {
-        this.stagingDirectory = stagingDirectory.toAbsolutePath().normalize();
-    }
+	public ZerodhaTransactionUploadService(@Value("${app.upload.zerodha-transactions-directory}") Path stagingDirectory,
+			@Value("${app.upload.coin-import-directory}") Path coinDirectory,
+			@Value("${spring.servlet.multipart.max-file-size:1000MB}") DataSize maximumSize) {
+		this.stagingDirectory = stagingDirectory.toAbsolutePath().normalize();
+		this.coinDirectory = coinDirectory.toAbsolutePath().normalize();
+		this.maximumBytes = Math.toIntExact(maximumSize.toBytes());
+		if (maximumBytes < 1 || maximumBytes > 100 * 1024 * 1024)
+			throw new IllegalArgumentException("Upload limit must be between 1 byte and 100 MiB");
+	}
 
-    public ZerodhaTransactionUpload stage(long userId, MultipartFile file) throws IOException {
-        if (userId <= 0) throw new IllegalArgumentException("A valid user is required to upload a file.");
-        if (file == null || file.isEmpty()) throw new IllegalArgumentException("Select a non-empty Zerodha CSV file.");
-
-        String originalFilename = filename(file.getOriginalFilename());
-        if (!originalFilename.toLowerCase(Locale.ROOT).endsWith(".csv")) {
-            throw new IllegalArgumentException("Upload a Zerodha transactions CSV file.");
-        }
-
-        UUID uploadId = UUID.randomUUID();
-        Path ownerDirectory = stagingDirectory.resolve(Long.toString(userId)).normalize();
-        if (!ownerDirectory.startsWith(stagingDirectory)) {
-            throw new IllegalArgumentException("Unable to stage the uploaded file.");
-        }
-        Files.createDirectories(ownerDirectory);
-        file.transferTo(ownerDirectory.resolve(uploadId + ".csv"));
-        return new ZerodhaTransactionUpload(uploadId, originalFilename, file.getSize(), "UPLOADED");
-    }
-
-    private static String filename(String value) {
-        if (value == null || value.isBlank()) throw new IllegalArgumentException("Uploaded file must have a filename.");
-        String normalized = value.replace('\\', '/');
-        String name = normalized.substring(normalized.lastIndexOf('/') + 1);
-        if (name.isBlank() || name.equals(".") || name.equals("..")) {
-            throw new IllegalArgumentException("Uploaded file must have a filename.");
-        }
-        return name;
-    }
 }

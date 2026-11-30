@@ -16,7 +16,7 @@
 	<modules>
 		<module>trade-model</module>
 		<module>trade-repository</module>
-		<module>trade-batch</module>
+		<module>trade-batch-parent</module>
 		<module>trade-mcp-server</module>
 		<module>trade-rest</module>
 		<module>trade-coverage</module>

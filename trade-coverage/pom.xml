@@ -27,7 +27,12 @@
         </dependency>
         <dependency>
             <groupId>com.trading</groupId>
-            <artifactId>trade-batch</artifactId>
+            <artifactId>trade-batch-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.trading</groupId>
+            <artifactId>trade-batch-cli</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

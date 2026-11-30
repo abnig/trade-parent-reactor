@@ -35,11 +35,12 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
-		<dependency>
-			<groupId>com.trading</groupId>
-			<artifactId>trade-repository</artifactId>
-			<version>0.0.1-SNAPSHOT</version>
-		</dependency>
+        <!-- Reusable jobs only: no executable JAR, CLI properties, or Batch Boot runner. -->
+        <dependency>
+            <groupId>com.trading</groupId>
+            <artifactId>trade-batch-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
 
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
