@@ -1,30 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { CoinUploadFields, coinUploadOptions, loadAllPages } from './CoinUploadForm'
+import CoinUploadForm from './CoinUploadForm'
 
-const form = { brokerAccountId: '7', periodStart: '01-Oct-2026', periodEnd: '31-Oct-2026', dateFormat: 'dd/MM/uuuu', postingPolicy: 'ORDER_ONLY', matches: [{ record: '2', fund: '42' }] }
+const render = (uploading = false) => renderToStaticMarkup(<CoinUploadForm
+  file={{ name: 'orders.csv' }} uploading={uploading} setUploading={() => {}}
+  onCancel={() => {}} onImported={() => {}} onSettled={() => {}} />)
 
-test('Coin upload sends explicit dates and matching choices without an owner override', () => {
-  assert.deepEqual(coinUploadOptions({ ...form, ownerUserId: 99 }), {
-    brokerAccountId: 7, periodStart: '2026-10-01', periodEnd: '2026-10-31', dateFormat: 'dd/MM/uuuu', postingPolicy: 'ORDER_ONLY', fundOverrides: { 2: 42 }
-  })
-  assert.throws(() => coinUploadOptions({ ...form, dateFormat: '' }), /date format/)
-  assert.throws(() => coinUploadOptions({ ...form, periodStart: '01-Nov-2026' }), /must not be after/)
-  assert.throws(() => coinUploadOptions({ ...form, matches: [...form.matches, ...form.matches] }), /unique positive/)
-  assert.throws(() => coinUploadOptions({ ...form, matches: [{ record: '0', fund: '42' }] }), /unique positive/)
+test('Coin upload needs only the selected file and offers enabled import and cancel actions', () => {
+  const html = render()
+  assert.match(html, /Import orders\.csv/)
+  assert.match(html, /<button type="submit"[^>]*>Import Coin CSV<\/button>/)
+  assert.match(html, />Cancel<\/button>/)
+  assert.doesNotMatch(html, /disabled|Loading broker accounts/)
 })
 
-test('Coin form exposes explicit posting options and existing account and fund choices', () => {
-  const html = renderToStaticMarkup(<CoinUploadFields form={form} setForm={() => {}} brokers={[{ id: 7, brokerName: 'Zerodha', accountId: 'Synthetic' }]} funds={[{ mutualFundId: 42, mutualFundName: 'Example fund', folioNumber: '000001' }]} fundsLoading={false} />)
-  for (const text of ['Export start date', 'Export end date', 'Dates in the CSV', 'Orders only', 'TRADE_DATE_MIDNIGHT', 'TRADE_DATE_ORDER_TIME', 'CSV record number', 'Example fund', '000001']) assert.ok(html.includes(text), text)
-  assert.doesNotMatch(html, /ownerUserId|input-file|System\.exit/)
+test('Coin upload leaves account, dates, posting and fund matching to the backend', () => {
+  const html = render()
+  for (const text of ['Broker account', 'Export start date', 'Export end date', 'Dates in the CSV', 'Import completed orders as', 'Add fund match', 'Match records with missing fund details', 'CSV record number']) {
+    assert.ok(!html.includes(text), text)
+  }
+  assert.doesNotMatch(html, /<input|<select|<fieldset|PROCESSING|COMPLETE|duplicate orders/)
 })
 
-test('Coin account and fund selectors load all pages', async () => {
-  const seen = []
-  const rows = await loadAllPages(async page => { seen.push(page); return { content: [{ id: page.page + 1 }], totalPages: 2 } })
-  assert.deepEqual(rows, [{ id: 1 }, { id: 2 }])
-  assert.deepEqual(seen, [{ page: 0, size: 100 }, { page: 1, size: 100 }])
-  await assert.rejects(loadAllPages(async page => { if (page.page) throw new Error('Unavailable'); return { content: [], totalPages: 2 } }), /Unavailable/)
+test('Coin upload disables both actions and shows progress while importing', () => {
+  const html = render(true)
+  assert.match(html, /<button type="button"[^>]*disabled=""[^>]*>Cancel<\/button>/)
+  assert.match(html, /<button type="submit"[^>]*disabled=""[^>]*>Importing…<\/button>/)
+  assert.match(html, /role="status">Validating and importing records/)
 })

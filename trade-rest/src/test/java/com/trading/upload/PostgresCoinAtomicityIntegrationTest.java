@@ -73,9 +73,11 @@ class PostgresCoinAtomicityIntegrationTest {
             beans.registerSingleton("funds", funds);
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();
-            String csv = IntStream.rangeClosed(1, 251).mapToObj(i -> "SYNTHETIC,"
+            String header = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
+                    + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n";
+            String csv = header + IntStream.rangeClosed(1, 251).mapToObj(i -> "SYNTHETIC,"
                     + (scenario.equals("missing-fund") && i == 151 ? "MISSING" : "TESTISIN")
-                    + ",Example,Direct,BUY,001,2026-11-30,10:00:00,0001,10,1,10,COMPLETE," + i + ",example,tag\n")
+                    + ",Example,Direct,BUY,001,30/11/2026,10:00 AM,0001,10,1,10,COMPLETE," + i + ",example,tag\n")
                     .collect(Collectors.joining());
             Path input = Files.writeString(directory.resolve("input.csv"), csv);
             var execution = context.getBean(JobOperator.class).start(

@@ -298,3 +298,63 @@ Synthetic running/UNKNOWN/ABANDONED metadata is blocked; multi-process races wer
 not tested. All 239 build inputs matched the isolated full run, without JaCoCo class
 mismatch warnings. No production data or services changed. See [filename identity](../COIN_BATCH_RUNBOOK.md#filename-job-identity)
 and [verification scope](VERIFICATION.md#coin-filename-job-identity--30-november-2026).
+
+## 2026-12-01 — Simplify Zerodha upload to file only
+
+Started clean at `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on
+`feature/batch-testing`; findings include this task's uncommitted UI changes.
+The user directed removal of broker account, export start/end dates, CSV date format,
+completed-order posting choices and manual fund matches; Spring Batch owns these.
+
+**C:** [CoinUploadForm](../../trade-ui/src/components/CoinUploadForm.jsx) now keeps
+only file confirmation and Import/Cancel controls, removing upload lookup requests
+and option validation. [api.js](../../trade-ui/src/api/api.js) sends only the file.
+The form and [MutualFundTransactions.imported](../../trade-ui/src/components/MutualFundTransactions.jsx)
+accept the existing 204 response instead of dereferencing the removed JSON receipt;
+success shows filename/completion, retaining error/pending states and refresh callbacks.
+Backend processing is unchanged and its documented matching/header/posting gaps remain.
+
+**T:** All 119 frontend tests and the Vite production build passed. The sandbox
+initially blocked the production-server test's loopback port; the approved rerun
+passed. No live browser-to-batch upload or Maven rerun; no services/data changed.
+See [UI contract](../COIN_BATCH_RUNBOOK.md#ui-and-packaging) and
+[verification](VERIFICATION.md#file-only-coin-upload-ui--1-december-2026).
+
+## 2026-12-01 — Skip the Coin export header
+
+At `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on `feature/batch-testing`, preserved
+the prior uncommitted upload UI/docs changes. The user's runtime log showed the
+CSV header reaching typed mapping on line 1; the reader had no header-skip setting.
+
+**C:** [CoinBatchConfiguration.coinRecordFileItemReader](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java)
+now uses Spring Batch `setLinesToSkip(1)`, as requested. Each input needs one header
+line; data mapping and whole-file retries start after it. Header names/order are
+not validated. Existing integration fixtures now include the header.
+
+**T:** [CoinCsvReaderTest](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinCsvReaderTest.java)
+reproduced the failure before the fix and passed four cases afterwards (LF/CRLF,
+both data rows, retry, malformed line 2). Full `mvn -o verify -Pdev` passed **286 tests**,
+including PostgreSQL persistence/rollback/retry, with no failures/skips or JaCoCo
+class mismatch warnings. No application data changed or service restarted.
+See [header contract](../COIN_BATCH_RUNBOOK.md#csv-header) and
+[verification](VERIFICATION.md#coin-csv-header-skip--1-december-2026).
+
+## 2026-12-01 — Parse required Coin export dates and AM/PM times
+
+At `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on `feature/batch-testing`, preserved
+the uncommitted file-only UI and header fixes. The user confirmed that `trade_date`
+is always `DD/MM/YYYY` and `ordered_at` is always `hh:mm AM/PM`; neither is nullable.
+
+**C:** [CoinRecordFieldSetMapper](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java)
+replaces ISO parsers with strict `dd/MM/uuuu` / `hh:mm a` formatters using English
+AM/PM, retaining outer-whitespace stripping. Missing dates/times raise safe
+required-field errors; malformed values keep safe type errors. Decimal/null and
+raw text handling remain unchanged. This supersedes the November ISO-only/null
+date-time contract; see [source field mapping](../../coin-order-schema.md#field-mapping).
+
+**T:** The regression reproduced the old parser failure; 36 focused cases passed
+after correction, including noon/midnight, leap dates and required fields. Full
+`mvn -o verify -Pdev` passed **304 tests**, including PostgreSQL persistence of
+`01/12/2026,03:55 PM` as `2026-12-01T15:55`, late malformed/blank date/time rollback
+and corrected retry. No failures/skips or JaCoCo mismatches; no live restart/import.
+See [verification](VERIFICATION.md#coin-export-datetime-format--1-december-2026).

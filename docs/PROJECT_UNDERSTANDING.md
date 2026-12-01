@@ -6,6 +6,9 @@ module split, verified before publication**, branch **`feature/coin-batch-zerodh
 This document is the handoff index; each linked reference owns its topic.
 Coin upload implementation: **`feature/batch-testing`**, based on **`ffe4653`**,
 verified for publication **30 November 2026**.
+File-only upload UI: **`6d2d005` plus UI changes**, reviewed **1 December 2026**.
+Coin header skip: **`6d2d005` plus reader/test changes**, reviewed **1 December 2026**.
+Coin date/time contract: **`6d2d005` plus mapper/test changes**, reviewed **1 December 2026**.
 
 ## Current state
 
@@ -13,15 +16,19 @@ The application implements session-authenticated mutual-fund CRUD, profile and
 recovery, portfolio/fund analytics, legacy trade/ledger CSV imports, and MCP read
 tools. The Coin importer is an unfinished rewrite. As of 30 November, the upload
 controller stages files and invokes `coin-transaction-upload-job` in an isolated
-context. The field mapper now populates all 16 fields with strict ISO date/time and
-exact decimal parsing. Missing funds are rejected and existing fund IDs are
+context. The field mapper populates all 16 fields; the user confirmed required
+`dd/MM/yyyy` trade dates and `hh:mm AM/PM` order times on 1 December. It parses these
+strictly with English AM/PM and exact decimals. Missing funds are rejected and existing fund IDs are
 attached to transactions. Runtime class-based writer routing runs within one
 whole-file transaction; transactions are saved through the owner-scoped JDBC
 repository. Real PostgreSQL persistence, rollback and fresh-upload retry are tested.
 Owner plus original filename now identifies the job instance: completed filenames
 are rejected; failed files retry the same instance with a newly staged path.
-Existing UI import controls still expect the removed backend
-contract. See [Coin status](COIN_BATCH_RUNBOOK.md).
+The UI now submits only the file, leaves import options/fund matching to the batch
+job, and handles the empty 204 completion response. See [Coin status](COIN_BATCH_RUNBOOK.md).
+The Coin reader skips one CSV header line before mapping transaction data.
+As of 1 December, the processor filters `PROCESSING` records before master lookups
+and writes; the tasklet records them in Spring Batch's filter count.
 
 `trade-batch-parent` now aggregates a reusable `trade-batch-core` library and an
 executable `trade-batch-cli`. REST consumes core directly; startup does not register
@@ -67,7 +74,7 @@ checks and their limits are recorded in [Verification](project-understanding/VER
 
 | Area | Gap / what a future change must verify |
 |---|---|
-| Coin | Upload/job wiring and field mapping are tested; finish headers and unambiguous account/fund resolution, define posting/replay/lifecycle policy and reconcile the UI receipt before describing imports as usable |
+| Coin | File-only UI agrees with the 204 upload contract and the reader skips one header line; finish header validation and unambiguous account/fund resolution, define posting/replay/lifecycle policy and verify the complete browser-to-job flow before describing imports as usable |
 | Schema deployment | Reconcile actual schema/Flyway history; October snapshots lacked V12 uniqueness and showed baseline 1 only; no current live check |
 | Batch | CLI selection is isolated and JDBC metadata is tested on H2; per-file deletion can still race; no source deduplication/archive/reject files; PostgreSQL CLI and restart behavior remain unverified |
 | MCP | Incorrect packaged main class; misspelled `veersion` property; transport/discovery and global access need verification |

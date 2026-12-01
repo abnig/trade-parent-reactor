@@ -43,6 +43,8 @@ import com.trading.repository.MutualFundRepository;
 
 /** Real reader, processor, classifier and step; only persistence is a JDBC probe writer. */
 class CoinFileAtomicityIntegrationTest {
+    private static final String HEADER = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
+            + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n";
     @TempDir Path directory;
 
     @Test
@@ -97,7 +99,7 @@ class CoinFileAtomicityIntegrationTest {
             beans.registerSingleton("funds", funds);
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();
-            String csv = IntStream.rangeClosed(1, 251).mapToObj(i -> row(i, scenario)).collect(Collectors.joining());
+            String csv = HEADER + IntStream.rangeClosed(1, 251).mapToObj(i -> row(i, scenario)).collect(Collectors.joining());
             Path input = Files.writeString(directory.resolve(scenario + ".csv"), csv);
             var execution = context.getBean(JobOperator.class).start(
                     context.getBean(CoinBatchConfiguration.JOB_NAME, Job.class), new JobParametersBuilder()
@@ -126,9 +128,9 @@ class CoinFileAtomicityIntegrationTest {
 
     private static String row(int i, String scenario) {
         String isin = i == 151 && scenario.equals("missing") ? "MISSING" : "TESTISIN";
-        String date = i == 151 && scenario.equals("malformed") ? "bad-date" : "2026-11-30";
+        String date = i == 151 && scenario.equals("malformed") ? "bad-date" : "30/11/2026";
         return "SYNTHETIC," + isin + ",Example,Direct,BUY,001," + date
-                + ",10:00:00,0001,10,1,10,COMPLETE," + i + ",example,tag\n";
+                + ",10:00 AM,0001,10,1,10,COMPLETE," + i + ",example,tag\n";
     }
 
     private static class Probe {

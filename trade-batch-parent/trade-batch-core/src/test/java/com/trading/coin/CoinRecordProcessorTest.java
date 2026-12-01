@@ -69,6 +69,19 @@ class CoinRecordProcessorTest {
     }
 
     @Test
+    void processingRecordsAreFilteredBeforeAnyMasterLookup() {
+        record.setStatus("PROCESSING");
+        record.setClientId("UNKNOWN");
+        record.setIsin("MISSING");
+        record.setAmount(null);
+        record.setUnits(null);
+        record.setNav(null);
+
+        assertThat(processor.process(record)).isNull();
+        verifyNoInteractions(brokers, funds);
+    }
+
+    @Test
     void missingFundIsRejectedWithoutCreatingMasters() {
         when(funds.findByIsin("TESTISIN")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> processor.process(record))

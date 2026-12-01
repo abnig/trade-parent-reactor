@@ -79,6 +79,10 @@ separate authorization design. Coin infrastructure remains isolated from the leg
 configuration. Its job uses the V2 JDBC metadata schema, identifying parameters
 `filename` and `LOGGED_IN_USER`, non-identifying `inputFile`, and a step-scoped
 reader/processor. The UUID identity parameter is removed.
+The Coin reader skips one CSV header line (`setLinesToSkip(1)`, 1 December 2026);
+input files must include that header and data mapping starts on line 2.
+After parsing, `CoinRecordProcessor` filters `PROCESSING` rows before master
+lookups; the tasklet counts them as filtered and sends no output to the writer.
 `CoinFileImportTasklet` reads the whole file in one step transaction, flushing
 writer batches of 100 without intermediate commits. `CoinRecordWriter` flattens
 row output lists; Spring `SubclassClassifier` selects delegates for

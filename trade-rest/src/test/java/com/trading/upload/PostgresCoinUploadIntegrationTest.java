@@ -66,7 +66,9 @@ class PostgresCoinUploadIntegrationTest {
 
         // A missing account must produce job failure through the HTTP layer.
         var file = new MockMultipartFile("file", "sample.csv", "text/csv",
-                "SYNTHETIC,TESTISIN,Example,Direct,BUY,001,2026-11-30,10:00:00,0001,10,1,10,COMPLETE,0002,example,tag\n"
+                ("client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
+                        + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n"
+                        + "SYNTHETIC,TESTISIN,Example,Direct,BUY,001,30/11/2026,10:00 AM,0001,10,1,10,COMPLETE,0002,example,tag\n")
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         mvc.perform(multipart("/api/mutual-fund-txns/zerodha-upload").file(file))
                 .andExpect(status().isInternalServerError());

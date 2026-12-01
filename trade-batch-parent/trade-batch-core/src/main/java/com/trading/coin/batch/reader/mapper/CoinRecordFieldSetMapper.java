@@ -4,6 +4,9 @@ import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
+import java.util.Locale;
 import java.util.function.Function;
 
 import org.springframework.batch.infrastructure.item.file.mapping.FieldSetMapper;
@@ -13,6 +16,10 @@ import org.springframework.validation.BindException;
 import com.trading.coin.batch.model.inbound.CoinRecord;
 
 public class CoinRecordFieldSetMapper implements FieldSetMapper<CoinRecord> {
+	private static final DateTimeFormatter TRADE_DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ENGLISH)
+			.withResolverStyle(ResolverStyle.STRICT);
+	private static final DateTimeFormatter ORDERED_AT = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH)
+			.withResolverStyle(ResolverStyle.STRICT);
 
 	@Override
 	public CoinRecord mapFieldSet(FieldSet fieldSet) throws BindException {
@@ -25,8 +32,8 @@ public class CoinRecordFieldSetMapper implements FieldSetMapper<CoinRecord> {
 		entity.setPlan(fieldSet.readRawString("plan"));
 		entity.setTransactionMode(fieldSet.readRawString("transactionMode"));
 		entity.setSettlementId(fieldSet.readRawString("settlementId"));
-		entity.setTradeDate(parse(fieldSet, "tradeDate", LocalDate::parse, errors));
-		entity.setOrderedAt(parse(fieldSet, "orderedAt", LocalTime::parse, errors));
+		entity.setTradeDate(parseRequired(fieldSet, "tradeDate", value -> LocalDate.parse(value, TRADE_DATE), errors));
+		entity.setOrderedAt(parseRequired(fieldSet, "orderedAt", value -> LocalTime.parse(value, ORDERED_AT), errors));
 		entity.setFolioNumber(fieldSet.readRawString("folioNumber"));
 		entity.setAmount(parse(fieldSet, "amount", BigDecimal::new, errors));
 		entity.setUnits(parse(fieldSet, "units", BigDecimal::new, errors));
@@ -42,7 +49,16 @@ public class CoinRecordFieldSetMapper implements FieldSetMapper<CoinRecord> {
 		return entity;
 	}
 
-	/** Blank typed values remain unknown; business validation belongs to the processor. */
+	private static <T> T parseRequired(FieldSet fields, String name, Function<String, T> parser, BindException errors) {
+		String value = fields.readRawString(name);
+		if (value == null || value.isBlank()) {
+			errors.rejectValue(name, "required", name + " is required");
+			return null;
+		}
+		return parse(fields, name, parser, errors);
+	}
+
+	/** Blank optional typed values remain unknown; business validation belongs to the processor. */
 	private static <T> T parse(FieldSet fields, String name, Function<String, T> parser, BindException errors) {
 		String value = fields.readRawString(name);
 		if (value == null || value.isBlank()) {

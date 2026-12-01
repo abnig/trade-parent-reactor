@@ -11,6 +11,8 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.batch.infrastructure.item.file.transform.DefaultFieldSet;
 import org.springframework.validation.BindException;
 
@@ -33,7 +35,7 @@ class CoinRecordFieldSetMapperTest {
         assertThat(record.getTransactionMode()).isEqualTo("BUY");
         assertThat(record.getSettlementId()).isEqualTo("000007");
         assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2024, 2, 29));
-        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(10, 20, 30, 123456789));
+        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
         assertThat(record.getFolioNumber()).isEqualTo("000001/02");
         assertThat(record.getAmount()).isEqualTo(new BigDecimal("1234567890123456.78"));
         assertThat(record.getUnits()).isEqualTo(new BigDecimal("0.12345678901234567890"));
@@ -45,15 +47,16 @@ class CoinRecordFieldSetMapperTest {
     }
 
     @Test
-    void leavesBlankTypedValuesUnknownAndPreservesBlankText() throws Exception {
+    void leavesBlankDecimalsUnknownAndPreservesBlankText() throws Exception {
         String[] fields = new String[NAMES.length];
         Arrays.fill(fields, "");
-        fields[index("orderedAt")] = "  ";
+        fields[index("tradeDate")] = "01/12/2026";
+        fields[index("orderedAt")] = "03:55 PM";
         fields[index("amount")] = "\t";
         fields[index("remarks")] = "  ";
         var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
-        assertThat(record.getTradeDate()).isNull();
-        assertThat(record.getOrderedAt()).isNull();
+        assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
         assertThat(record.getAmount()).isNull();
         assertThat(record.getUnits()).isNull();
         assertThat(record.getNav()).isNull();
@@ -64,15 +67,15 @@ class CoinRecordFieldSetMapperTest {
     @Test
     void permitsWhitespaceAroundTypedValuesWithoutNormalizingSourceLabels() throws Exception {
         String[] fields = values();
-        fields[index("tradeDate")] = " 2026-11-30 ";
-        fields[index("orderedAt")] = " 10:20 ";
+        fields[index("tradeDate")] = " 01/12/2026 ";
+        fields[index("orderedAt")] = " 03:55 PM ";
         fields[index("amount")] = " 0.00 ";
         fields[index("units")] = " -1.25 ";
         fields[index("transactionMode")] = " unknown mode ";
         fields[index("status")] = "unrecognised status";
         var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
-        assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2026, 11, 30));
-        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(10, 20));
+        assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
         assertThat(record.getAmount()).isEqualTo(new BigDecimal("0.00"));
         assertThat(record.getUnits()).isEqualTo(new BigDecimal("-1.25"));
         assertThat(record.getTransactionMode()).isEqualTo(" unknown mode ");
@@ -80,10 +83,39 @@ class CoinRecordFieldSetMapperTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"03:55 AM,3,55", "03:55 PM,15,55", "12:00 AM,0,0", "12:00 PM,12,0", "11:59 PM,23,59"})
+    void convertsTwelveHourTimesIncludingMidnightAndNoon(String value, int hour, int minute) throws Exception {
+        String[] fields = values();
+        fields[index("orderedAt")] = value;
+        var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
+        assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(hour, minute));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\t"})
+    void rejectsMissingRequiredDateAndTime(String value) {
+        String[] fields = values();
+        fields[index("tradeDate")] = value;
+        fields[index("orderedAt")] = value;
+        assertThatThrownBy(() -> mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES)))
+                .isInstanceOfSatisfying(BindException.class, errors -> {
+                    assertThat(errors.getFieldErrors()).extracting(error -> error.getField())
+                            .containsExactly("tradeDate", "orderedAt");
+                    assertThat(errors.getFieldErrors()).allSatisfy(error -> {
+                        assertThat(error.getCode()).isEqualTo("required");
+                        assertThat(error.getRejectedValue()).isNull();
+                    });
+                });
+    }
+
+    @ParameterizedTest
     @CsvSource({
-            "tradeDate,2026-02-29", "tradeDate,2026-04-31", "tradeDate,11/12/2026",
-            "tradeDate,2026-11-30T10:20:30", "orderedAt,24:00:00", "orderedAt,10:60:00",
-            "orderedAt,10:20:30Z", "orderedAt,2026-11-30T10:20:30",
+            "tradeDate,29/02/2026", "tradeDate,31/04/2026", "tradeDate,12/31/2026",
+            "tradeDate,2026-12-01", "tradeDate,2026-11-30T10:20:30",
+            "orderedAt,00:55 AM", "orderedAt,13:55 PM", "orderedAt,03:60 PM",
+            "orderedAt,03:55", "orderedAt,15:55:00", "orderedAt,03:55:00 PM",
+            "orderedAt,03:55 XM", "orderedAt,10:20:30Z", "orderedAt,2026-11-30T10:20:30",
             "amount,12.34extra", "amount,'1,000.00'", "units,N/A", "nav,NaN", "nav,Infinity"
     })
     void rejectsMalformedTypedValuesWithoutIncludingTheSourceValue(String name, String value) {
@@ -116,8 +148,8 @@ class CoinRecordFieldSetMapperTest {
     }
 
     private static String[] values() {
-        return new String[]{"000123", "N/A", "Example Fund", "Direct", "BUY", "000007", "2024-02-29",
-                "10:20:30.123456789", "000001/02", "1234567890123456.78", "0.12345678901234567890",
+        return new String[]{"000123", "N/A", "Example Fund", "Direct", "BUY", "000007", "29/02/2024",
+                "03:55 PM", "000001/02", "1234567890123456.78", "0.12345678901234567890",
                 "100.500000", "PROCESSING", "000000009876543210", "  Keep, this text  ",
                 "  {\"tag\": [\"example\"]}  "};
     }

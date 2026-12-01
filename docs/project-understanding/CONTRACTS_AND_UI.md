@@ -3,6 +3,8 @@
 Source baseline: `719606a`, 16 November 2026. These are code-derived contracts;
 [Verification](VERIFICATION.md) records executed tests. No live browser/API session
 was exercised for this reconciliation. There is no checked-in OpenAPI document.
+Coin upload UI updated 1 December 2026 at `6d2d005` plus UI changes; other dated
+contracts retain their stated scope.
 
 ## Shared HTTP rules
 
@@ -122,7 +124,7 @@ hint is not recovery enrollment. [Workflows](WORKFLOWS.md) explains locks and ha
 | [App](../../trade-ui/src/App.jsx) | Manual paths/tabs; startup, focus, 60-second and cross-tab session refresh; user-keyed views clear private state |
 | [BrokerAccounts](../../trade-ui/src/components/BrokerAccounts.jsx), [MutualFunds](../../trade-ui/src/components/MutualFunds.jsx) | Paged CRUD; fund broker selector fetches first 100 only; UI trims fund name/ISIN, preserves plan/folio text |
 | [MutualFundTransactions](../../trade-ui/src/components/MutualFundTransactions.jsx) | All-fund investment overview, then selected-fund transactions and gross summary; CRUD refreshes rows/totals; status choices do not restrict all stored values |
-| [CoinUploadForm](../../trade-ui/src/components/CoinUploadForm.jsx) | Retains old options/counts/diagnostics UI and refresh callbacks; backend is incomplete, so no working import is claimed |
+| [CoinUploadForm](../../trade-ui/src/components/CoinUploadForm.jsx) | File confirmation with Import/Cancel only; no account/date/posting/fund-match inputs or lookup requests. Sends only multipart `file`; accepts 204 and shows filename/completion without counts; preserves errors, pending state and row/total refresh callbacks. Import policy and matching belong to the backend |
 | [MutualFundValues](../../trade-ui/src/components/MutualFundValues.jsx) | All-fund latest-value overview uses one request per fund; sums known values; any failed request rejects the overview |
 | [Analytics](../../trade-ui/src/components/Analytics.jsx) | Complete selected-fund histories, five views, ranges and portfolio drilldown; unsupported metrics display unavailable |
 | [Profile](../../trade-ui/src/components/Profile.jsx) | Profile/hint editing with current-password checks; avatar URL stored but not rendered as an image |
@@ -133,4 +135,4 @@ lack a universal pending/generation guard. Pagination under concurrent changes i
 not a snapshot. There are no order/admin screens, recovery enrollment UI, or browser
 automation suite. Login/profile, loading, empty and error states are component-tested;
 this does not verify live cookies or DOM interactions. The [Coin guide](../COIN_BATCH_RUNBOOK.md)
-is authoritative for the current upload mismatch.
+is authoritative for the current upload contract and remaining backend gaps.

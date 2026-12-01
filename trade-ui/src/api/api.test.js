@@ -2,20 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import api from './api.js'
 
-test('Coin upload sends JSON options and file to the existing route with CSRF', async (t) => {
+test('Coin upload sends only the file with CSRF and accepts a completed job with no response body', async (t) => {
   const file = new File(['synthetic'], 'orders.csv', { type: 'text/csv' })
-  const options = { brokerAccountId: 1, periodStart: '2026-10-01', periodEnd: '2026-10-31', dateFormat: 'dd/MM/uuuu', postingPolicy: 'ORDER_ONLY', fundOverrides: {} }
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     if (url === '/api/auth/csrf') return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }))
     assert.equal(url, '/api/mutual-fund-txns/zerodha-upload')
+    assert.equal(request.method, 'POST')
+    assert.equal(request.credentials, 'same-origin')
     assert.equal(request.headers['X-CSRF-TOKEN'], 'csrf')
     assert.equal(request.headers['Content-Type'], undefined)
     assert.equal(request.body.get('file').name, 'orders.csv')
-    assert.equal(request.body.get('options').type, 'application/json')
-    assert.deepEqual(JSON.parse(await request.body.get('options').text()), options)
-    return new Response(JSON.stringify({ status: 'COMPLETED', importResult: { records: 1 } }))
+    assert.deepEqual([...request.body.keys()], ['file'])
+    assert.equal(await request.body.get('file').text(), 'synthetic')
+    return new Response(null, { status: 204 })
   })
-  assert.equal((await api.transactions.upload(file, options)).status, 'COMPLETED')
+  assert.equal(await api.transactions.upload(file), null)
 })
 
 test('Coin validation errors retain per-record diagnostics for the upload form', async (t) => {
@@ -23,7 +24,7 @@ test('Coin validation errors retain per-record diagnostics for the upload form',
   t.mock.method(globalThis, 'fetch', async url => url === '/api/auth/csrf'
     ? new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }))
     : new Response(JSON.stringify({ message: 'Invalid CSV', fieldErrors: { 'record[2].fund': 'FUND_MAPPING_REQUIRED' } }), { status: 422 }))
-  await assert.rejects(api.transactions.upload(new File(['synthetic'], 'a.csv'), {}), error => {
+  await assert.rejects(api.transactions.upload(new File(['synthetic'], 'a.csv')), error => {
     assert.equal(error.status, 422)
     assert.deepEqual(error.fieldErrors, { 'record[2].fund': 'FUND_MAPPING_REQUIRED' })
     return true
@@ -209,19 +210,20 @@ test('transaction create and update preserve date-only API values', async (t) =>
   ])
 })
 
-test('transaction upload uses multipart FormData and CSRF without a JSON content type', async (t) => {
-  const file = new File(['date,amount'], 'orders.csv', { type: 'text/csv' })
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (url === '/api/auth/csrf') return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'test-csrf' }))
-    assert.equal(url, '/api/mutual-fund-txns/zerodha-upload')
-    assert.equal(options.method, 'POST')
-    assert.equal(options.headers['X-CSRF-TOKEN'], 'test-csrf')
-    assert.equal(options.headers['Content-Type'], undefined)
-    assert.ok(options.body instanceof FormData)
-    assert.equal(options.body.get('file').name, 'orders.csv')
-    return new Response(JSON.stringify({ uploadId: 'abc', originalFilename: 'orders.csv', size: 11, status: 'UPLOADED' }), { status: 202 })
-  })
-  assert.equal((await api.transactions.upload(file)).status, 'UPLOADED')
+test('transaction upload preserves backend rejection and batch failure messages', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  for (const status of [400, 409, 413, 500]) {
+    const message = `Upload rejected (${status}).`
+    const fetch = t.mock.method(globalThis, 'fetch', async url => url === '/api/auth/csrf'
+      ? new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }))
+      : new Response(JSON.stringify({ message }), { status }))
+    await assert.rejects(api.transactions.upload(new File(['synthetic'], 'orders.csv')), error => {
+      assert.equal(error.status, status)
+      assert.equal(error.message, message)
+      return true
+    })
+    fetch.mock.restore()
+  }
 })
 
 test('fund investment overview loads server totals without transaction pagination', async (t) => {

@@ -45,7 +45,9 @@ import com.trading.repository.UserPortfolioRepositoryFactory;
 
 class CoinUploadJobIntegrationTest {
     @TempDir Path directory;
-    private static final String CSV = "SYNTHETIC,TESTISIN,Example,Direct,BUY,001,2026-11-30,10:00:00,0001,10,1,10,COMPLETE,0002,example,tag\n";
+    private static final String CSV = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
+            + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n"
+            + "SYNTHETIC,TESTISIN,Example,Direct,BUY,001,30/11/2026,10:00 AM,0001,10,1,10,COMPLETE,0002,example,tag\n";
 
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})

@@ -107,7 +107,7 @@ class PostgresCoinPersistenceIntegrationTest {
         assertThat(buy.getAmount()).isEqualByComparingTo("123.45");
         assertThat(buy.getUnits()).isEqualByComparingTo("1.234567");
         assertThat(buy.getAvgPrice()).isEqualByComparingTo("100.123456");
-        assertThat(buy.getTxnDate()).isEqualTo(LocalDateTime.of(2026, 11, 30, 10, 11, 12));
+        assertThat(buy.getTxnDate()).isEqualTo(LocalDateTime.of(2026, 12, 1, 15, 55));
         assertThat(buy.getStatus()).isEqualTo("COMPLETE");
         assertThat(buy.getSettlementId()).isEqualTo("00001");
         assertThat(buy.getRemarks()).isEqualTo("synthetic, remark");
@@ -124,6 +124,38 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     @Test
+    void mixedFileFiltersProcessingRecordsAndPersistsEveryCompletedRecordAcrossBatches() throws Exception {
+        upload(file(251, i -> i % 2 == 0 ? processingRow(i) : row(i)), 204);
+
+        assertThat(repositories.transactions(42).count()).isEqualTo(127);
+        assertThat(jdbc.queryForList("SELECT exchange_order_id FROM mutual_fund_txn WHERE mutual_fund_id=? AND exchange_order_id <> 'prior-owned' ORDER BY exchange_order_id",
+                String.class, ownedFund)).containsExactlyElementsOf(IntStream.rangeClosed(1, 251)
+                        .filter(i -> i % 2 != 0).mapToObj(i -> String.format("%05d", i)).toList());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE status='PROCESSING'", Long.class)).isZero();
+        assertLastExecution("COMPLETED", 1, 0);
+        assertThat(jdbc.queryForObject("SELECT read_count FROM batch_step_execution", Long.class)).isEqualTo(251);
+        assertThat(jdbc.queryForObject("SELECT filter_count FROM batch_step_execution", Long.class)).isEqualTo(125);
+        assertThat(jdbc.queryForObject("SELECT write_count FROM batch_step_execution", Long.class)).isEqualTo(126);
+        assertUnchangedMastersAndForeignData();
+        assertStagingRemoved();
+    }
+
+    @Test
+    void processingOnlyFileCompletesWithoutInsertingTransactions() throws Exception {
+        long before = sequenceValue();
+        upload(processingRow(1) + processingRow(2), 204);
+
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(sequenceValue()).isEqualTo(before);
+        assertLastExecution("COMPLETED", 1, 0);
+        assertThat(jdbc.queryForObject("SELECT read_count FROM batch_step_execution", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT filter_count FROM batch_step_execution", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT write_count FROM batch_step_execution", Long.class)).isZero();
+        assertUnchangedMastersAndForeignData();
+        assertStagingRemoved();
+    }
+
+    @Test
     void a251RowFileCommitsAllActualPortfolioRowsOnce() throws Exception {
         upload(file(251, PostgresCoinPersistenceIntegrationTest::row), 204);
         assertThat(repositories.transactions(42).count()).isEqualTo(252);
@@ -136,12 +168,15 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"missing-fund", "malformed-date", "database-null"})
+    @ValueSource(strings = {"missing-fund", "malformed-date", "malformed-time", "blank-date", "blank-time", "database-null"})
     void lateFailureRollsBackRealInsertsAndCorrectedReuploadStartsFromTheBeginning(String failure) throws Exception {
         long before = sequenceValue();
         String csv = file(251, i -> i != 151 ? row(i) : switch (failure) {
             case "missing-fund" -> row(i).replace("TESTISIN", "MISSING");
-            case "malformed-date" -> row(i).replace("2026-11-30", "bad-date");
+            case "malformed-date" -> row(i).replace("01/12/2026", "bad-date");
+            case "malformed-time" -> row(i).replace("03:55 PM", "bad-time");
+            case "blank-date" -> row(i).replace("01/12/2026", "");
+            case "blank-time" -> row(i).replace("03:55 PM", "");
             default -> row(i).replace(",123.45,", ",,"); // Actual PostgreSQL NOT NULL failure in batch two.
         });
         upload(csv, 500);
@@ -275,7 +310,9 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     private void upload(String filename, String csv, int expectedStatus) throws Exception {
-        var file = new MockMultipartFile("file", filename, "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+        String header = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
+                + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n";
+        var file = new MockMultipartFile("file", filename, "text/csv", (header + csv).getBytes(StandardCharsets.UTF_8));
         mvc.perform(multipart("/api/mutual-fund-txns/zerodha-upload").file(file)
                         .param("ownerUserId", "43").param("LOGGED_IN_USER", "43"))
                 .andExpect(status().is(expectedStatus));
@@ -340,7 +377,13 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     private static String row(int i) {
-        return "SYNTHETIC,TESTISIN,Example,Direct,BUY,00001,2026-11-30,10:11:12,0001,123.45,1.234567,100.123456,COMPLETE,"
+        return "SYNTHETIC,TESTISIN,Example,Direct,BUY,00001,01/12/2026,03:55 PM,0001,123.45,1.234567,100.123456,COMPLETE,"
                 + String.format("%05d", i) + ",\"synthetic, remark\",\"{\"\"tag\"\":\"\"sample\"\"}\"\n";
+    }
+
+    private static String processingRow(int i) {
+        return row(i).replace(",COMPLETE,", ",PROCESSING,")
+                .replace("SYNTHETIC,TESTISIN,", "UNKNOWN,MISSING,")
+                .replace(",123.45,1.234567,100.123456,", ",,,,");
     }
 }

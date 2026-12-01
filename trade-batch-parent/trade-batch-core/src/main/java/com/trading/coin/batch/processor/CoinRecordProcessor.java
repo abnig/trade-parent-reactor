@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.batch.core.listener.StepExecutionListener;
 import org.springframework.batch.core.step.StepExecution;
 import org.springframework.batch.infrastructure.item.ItemProcessor;
@@ -15,7 +16,7 @@ import com.trading.model.enums.TransactionType;
 import com.trading.repository.MutualFundBrokerAccountRepository;
 import com.trading.repository.MutualFundRepository;
 
-/** Resolves existing masters; an unresolved record fails the entire upload. */
+/** Filters processing orders, then resolves existing masters for remaining records. */
 public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseOutbound>>, StepExecutionListener {
     private Long loggedInUser;
     private final MutualFundBrokerAccountRepository brokers;
@@ -27,7 +28,11 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
     }
 
     @Override
-    public List<BaseOutbound> process(CoinRecord item) {
+    public @Nullable List<BaseOutbound> process(CoinRecord item) {
+        if ("PROCESSING".equals(item.getStatus())) {
+            return null;
+        }
+
         var account = brokers.findbyOwnerUserId(loggedInUser).stream()
                 .filter(candidate -> Objects.equals(candidate.getAccountId(), item.getClientId()))
                 .findFirst()

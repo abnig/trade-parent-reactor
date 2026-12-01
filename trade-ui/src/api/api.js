@@ -124,10 +124,9 @@ export const api = {
     byFund: (mutualFundId, paging) => request(pagedUrl(`/api/mutual-fund-txns/mutual-fund/${mutualFundId}`, paging)),
     summary: ({ mutualFundId = 0 } = {}) => request(queryUrl('/api/mutual-fund-txns/summary', { mutualFundId })),
     create: (data) => request('/api/mutual-fund-txns', { method: 'POST', body: JSON.stringify(data) }),
-    upload: (file, options) => {
+    upload: (file) => {
       const body = new FormData()
       body.append('file', file)
-      if (options) body.append('options', new Blob([JSON.stringify(options)], { type: 'application/json' }))
       return request('/api/mutual-fund-txns/zerodha-upload', { method: 'POST', body })
     },
     update: (id, data) => request(`/api/mutual-fund-txns/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

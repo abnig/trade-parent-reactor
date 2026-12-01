@@ -6,6 +6,66 @@ Results below are dated execution records, not assertions about a running deploy
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
 
+## Coin export date/time format — 1 December 2026
+
+At `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on `feature/batch-testing`, preserved
+the uncommitted UI/header fixes. The user confirmed required `DD/MM/YYYY` dates
+and `hh:mm AM/PM` order times. `CoinRecordFieldSetMapper` now parses these strictly
+with English AM/PM; null/empty/blank dates and times raise required-field errors.
+
+- **T:** Export-format mapper tests reproduced failures before the fix
+  (`/tmp/coin-export-format-before.log`). The focused mapper/reader run passed
+  **36 cases**, covering the supplied example, leap dates, noon/midnight, surrounding
+  whitespace, invalid formats and required values, plus header skipping/retries.
+  Command: `mvn -o -Pdev -pl :trade-batch-core -am test -Dtest=CoinRecordFieldSetMapperTest,CoinCsvReaderTest -Dsurefire.failIfNoSpecifiedTests=false`.
+  Log: `/tmp/coin-export-format-focused.log`.
+- **T:** `mvn -o verify -Pdev -l /tmp/coin-export-format-full-verify.log` passed
+  all nine reactor projects and **304 tests** (58 core, 4 CLI, 242 REST), with no
+  failures/skips or JaCoCo class mismatch warnings. Real PostgreSQL upload tests
+  verify `01/12/2026,03:55 PM` persists as `2026-12-01T15:55`; malformed/blank date
+  and time at record 151 roll back earlier writes, followed by successful retry.
+- **T:** `git diff --check` passed. UI was unchanged during this follow-up and its
+  prior test result was not rerun. No live service restart or production-data import.
+
+## Coin CSV header skip — 1 December 2026
+
+At `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on `feature/batch-testing`, preserving
+the preceding uncommitted file-only UI/documentation changes, added
+`setLinesToSkip(1)` in `CoinBatchConfiguration.coinRecordFileItemReader`.
+
+- **T:** Updated `CoinCsvReaderTest` first reproduced the reported header parse
+  failure. All four cases passed after the fix: LF/CRLF headers, all following
+  rows, restart from the first data row, and invalid data reported on line 2.
+  Focused command: `mvn -o -Pdev -pl :trade-batch-core -am test -Dtest=CoinCsvReaderTest -Dsurefire.failIfNoSpecifiedTests=false`.
+  Logs: `/tmp/coin-header-reader-before.log`, `/tmp/coin-header-reader-after.log`.
+- **T:** `mvn -o verify -Pdev -l /tmp/coin-header-full-verify.log` passed all nine
+  reactor projects and **286 tests** (43 core, 4 CLI, 239 REST), with no failures
+  or skips and no JaCoCo class mismatch warnings. Integration fixtures now include
+  the export header while preserving row-count, whole-file rollback, filename
+  identity and retry assertions, including real disposable PostgreSQL persistence.
+- **T:** `git diff --check` passed. The prior frontend result was not rerun for
+  this backend-only follow-up. No application service restart or live import.
+
+## File-only Coin upload UI — 1 December 2026
+
+Started clean at `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on
+`feature/batch-testing`; results include the uncommitted UI/API/test changes.
+
+- **C:** Removed upload option inputs and manual fund matching. The API sends only
+  `file`; completion handles 204 without a JSON receipt, retaining refresh callbacks.
+- **T:** `npm --prefix trade-ui test` passed **119 tests**, including updated
+  [form rendering](../../trade-ui/src/components/CoinUploadForm.test.jsx) and
+  [API contract tests](../../trade-ui/src/api/api.test.js) for file-only multipart,
+  CSRF, 204 completion and backend 400/409/413/500 errors. Log:
+  `/tmp/coin-file-only-ui-tests.log`. The initial sandbox run passed 118 tests;
+  the production-server test hit loopback `listen EPERM`. The approved rerun
+  outside the sandbox passed all tests.
+- **T:** `npm --prefix trade-ui run build` and `git diff --check` passed.
+
+Backend code and contracts were unchanged; Maven tests were not rerun. These
+frontend checks use synthetic responses/server rendering, not a live authenticated
+browser upload through Spring Batch. No service restart or application data change.
+
 ## Coin filename job identity — 30 November 2026
 
 At `ffe4653103adaafe91597a054076987d9836713d` on `feature/batch-testing`, plus the

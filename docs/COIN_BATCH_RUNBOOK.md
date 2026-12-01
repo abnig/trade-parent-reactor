@@ -3,8 +3,9 @@
 Implementation based on `ffe4653` with the Coin upload changes on
 `feature/batch-testing`, 30 November 2026. **Transaction persistence is implemented
 and verified against PostgreSQL.** Header/record validation, unambiguous fund identity,
-posting/lifecycle rules, transaction-level duplicate protection and the UI receipt
-remain unfinished. Completed filenames are now protected by Spring Batch identity.
+posting/lifecycle rules and transaction-level duplicate protection remain unfinished.
+Completed filenames are now protected by Spring Batch identity. The file-only UI
+was aligned with the existing 204 response on 1 December 2026 at `6d2d005` plus UI changes.
 This replaces obsolete CLI/upload instructions from
 the October implementation; dated results remain in [Verification](project-understanding/VERIFICATION.md).
 
@@ -14,9 +15,9 @@ the October implementation; dated results remain in [Verification](project-under
 |---|---|
 | [CoinRecord](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java) | Mutable inbound POJO for the 16 source fields; located in `trade-batch-core` |
 | [CoinBatchConfiguration](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, synchronous operator, `coin-transaction-upload-job` and `coin-transaction-upload-step`; step-scoped reader/processor; one transaction per file with bounded write batches of 100 |
-| [CoinRecordFileItemReader](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader` |
-| [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | Maps all 16 fields; preserves text, parses ISO dates/local times and exact decimals, leaves blank typed values null, rejects malformed typed values with safe field errors. See [parsing rules](../coin-order-schema.md#field-mapping) |
-| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Uses owner-bound lookups; rejects missing accounts/funds, mismatched account IDs and unresolved fund IDs; emits only a transaction linked to the existing fund. Identity and posting rules remain incomplete |
+| [CoinRecordFileItemReader](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader`; configured to skip one CSV header line |
+| [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | Maps all 16 fields; preserves text, requires strict `dd/MM/uuuu` dates and English `hh:mm a` times, parses exact decimals and leaves blank decimals null. Invalid/required fields produce safe binding errors. See [parsing rules](../coin-order-schema.md#field-mapping) |
+| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Filters `PROCESSING` records before lookups. For remaining records, uses owner-bound lookups; rejects missing accounts/funds, mismatched account IDs and unresolved fund IDs; emits a transaction linked to the existing fund. Other identity/posting rules remain incomplete |
 | [CoinRecordWriter](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordWriter.java) | Flattens every row output list into elements; `ClassifierCompositeItemWriter` delegates using `CoinRecordOutboundClassifier` and Spring `SubclassClassifier`. Null/unknown types fail; outputs are grouped by delegate |
 | [Transaction writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Saves every transaction through the owner-bound `MutualFundTxnRepository` in the file transaction; sanitizes database failures before Batch logging/metadata |
 | [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java) | Still a print-only scaffold; the current processor never emits funds because missing funds are rejected |
@@ -56,6 +57,41 @@ of zero-data files remain unfinished.
 The former `CoinImportRuntime`, `CoinImportService`, `CoinCommandLine`, managed-file
 store, importer repository, options/result types and integration tests were removed.
 Old `VALIDATE`, `DRY_RUN`, `IMPORT`, replay and restart instructions do not apply.
+
+### CSV header
+
+As requested on 1 December 2026, `CoinBatchConfiguration.coinRecordFileItemReader`
+sets Spring Batch's `setLinesToSkip(1)`. Input files must include a first-line header;
+data mapping begins on line 2, including on whole-file retries. Header names are
+not validated or used to reorder columns. `CoinCsvReaderTest` covers LF/CRLF exports,
+both data rows, retry from the first data row and malformed data reported at line 2.
+Header validation, multiline records and zero-data-file policy remain separate work.
+
+### CSV date and time
+
+The user confirmed on 1 December 2026 that `trade_date` is day/month/year, such as
+`01/12/2026`, and `ordered_at` is a 12-hour time with AM/PM, such as `03:55 PM`;
+both are always present. `CoinRecordFieldSetMapper` now uses strict Java patterns
+`dd/MM/uuuu` and `hh:mm a` with `Locale.ENGLISH`, after stripping outer whitespace.
+The example becomes `2026-12-01T15:55` when the processor combines the two values.
+`12:00 AM` is midnight and `12:00 PM` is noon. Empty/null/blank dates or times are
+rejected with required-field errors; invalid calendar dates/times are type errors.
+ISO dates, 24-hour times and seconds are outside this confirmed export format.
+Decimal parsing and raw text preservation are unchanged.
+
+### PROCESSING records
+
+As requested on 1 December 2026, `CoinRecordProcessor.process` returns `null` for
+records whose status is exactly `PROCESSING`, before broker/fund resolution or
+transaction construction. `CoinFileImportTasklet` already handles this standard
+processor filter result: read/filter counts increase, and no output reaches the
+writer. Other statuses retain their existing behavior. CSV parsing, including
+the required date/time formats, still occurs before processor filtering.
+
+A file containing only `PROCESSING` rows completes with zero writes. Completed
+owner/filename protection still applies, so a later changed file under that same
+name is rejected. Mixed-file tests verify 251 reads, 125 filters and 126 committed
+transactions, including ignored rows with unknown masters and blank decimals.
 
 ## Filename job identity
 
@@ -151,13 +187,20 @@ still insert duplicates; transaction-level protection remains separate work. See
 [production persistence tests](../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java)
 and [dated verification](project-understanding/VERIFICATION.md).
 
-## UI and packaging mismatch
+## UI and packaging
 
-[CoinUploadForm](../trade-ui/src/components/CoinUploadForm.jsx) still collects account,
-period, date format, posting policy and fund matches. [api.js](../trade-ui/src/api/api.js)
-sends `file` plus optional JSON `options` and expects a JSON receipt. REST
-accepts only the file parameter, ignores legacy options, and implements no receipt or import result. Frontend
-mock tests therefore cannot establish working backend uploads.
+As requested on 1 December, [CoinUploadForm](../trade-ui/src/components/CoinUploadForm.jsx)
+keeps the selected filename and Import/Cancel actions, removing broker account,
+export dates, CSV date format, posting policy and manual fund matches. It no longer
+loads accounts/funds for upload. Those decisions belong to the Spring Batch job;
+this UI change does not implement the remaining backend policies below.
+[api.js](../trade-ui/src/api/api.js) sends only multipart `file` with CSRF.
+The form accepts the empty 204 completion response, and
+[MutualFundTransactions.imported](../trade-ui/src/components/MutualFundTransactions.jsx)
+shows the filename and completion without reading a nonexistent receipt/counts.
+Pending controls, errors, cancellation before import, and transaction/summary refresh
+callbacks remain. Frontend mocked API and rendering tests verify this contract;
+a complete browser upload through the real backend has not been exercised.
 
 The [batch parent](../trade-batch-parent/pom.xml) now contains core and CLI modules.
 REST consumes the ordinary core JAR, and CLI is packaged separately. The obsolete
@@ -172,9 +215,8 @@ contract and standalone Coin entry point remain unfinished.
 The [requirements](COIN_ORDER_HISTORY_BATCH_REQUIREMENTS.md) separate retained user
 decisions from open policy. Source review also found these draft-code gaps:
 
-- The reader configuration has no explicit header validation/skipping. Implement
-  the export header contract in the reader rather than reading the header
-  as a transaction.
+- The reader skips the first header line. Header names/order and missing/duplicate/
+  extra-column validation remain unimplemented.
 - [OwnedFundRepository.findByIsin](../trade-repository/src/main/java/com/trading/repository/impl/OwnedFundRepository.java)
   restricts by owner but selects the first ISIN match with `LIMIT 1`; it does not
   constrain the matched broker account or folio. The processor must resolve a unique
@@ -198,8 +240,16 @@ uncommitted upload bridge and field mapper, when 245 tests passed. **C** means
 source-verified; **T** means reproduced with synthetic fixtures. The follow-up
 implementation above supersedes the missing-fund creation, missing transaction
 FK, first-item routing, per-chunk commit, print-only transaction-writer and random
-upload-identity findings below. Transaction persistence and fresh-upload retry are now verified as described
-above. The table retains the original review scope; other gaps remain.
+upload-identity findings below. The 1 December file-only UI also supersedes the
+legacy-options/204 mismatch; no JSON receipt is required by the current UI.
+The same day's header-skip fix supersedes the header-as-data failure below;
+header validation and the other reader gaps remain open.
+The date/time follow-up replaces ISO-only parsing and permits no missing dates or
+times, based on the user's confirmed export format; other required-field gaps remain.
+The `PROCESSING` filter also supersedes the finding that every status is posted;
+other status eligibility and lifecycle rules remain unresolved.
+Transaction persistence and fresh-upload retry are now verified as described above.
+The table retains the original review scope; other gaps remain.
 
 | Priority / area | Evidence and required completion |
 |---|---|
@@ -229,9 +279,10 @@ Missing funds are now rejected and the file is one transaction. No master creati
 path is enabled. Remaining decisions:
 
 1. Define broker/account/folio/plan/ISIN identity and ambiguity handling.
-2. Confirm actual export header/date/time formats and normalization rules without
-   silently changing source facts. Current mapper accepts ISO formats only.
-3. Define eligible statuses, pending-order storage and transaction timestamp policy.
+2. Define header validation and remaining normalization rules. Date/time format is
+   confirmed: required `dd/MM/yyyy` and English `hh:mm AM/PM`, with strict parsing.
+3. `PROCESSING` rows are ignored. Define remaining status eligibility and lifecycle
+   behavior, including how later completed snapshots should be imported.
 4. Define duplicate identity, allowed lifecycle updates and conflicting-upload behavior.
 5. Define transaction-level replay for differently named files and operational recovery
    for uncertain outcomes. Same-owner completed filenames are blocked; confirmed
@@ -254,8 +305,8 @@ path is enabled. Remaining decisions:
 - Operational failure/uncertain-commit recovery and concurrency; database-constraint
   failure across writer batches, fresh-upload retry and staging cleanup are tested.
   Finish receipts that reflect committed records and never attempted writes.
-- A complete authenticated UI upload through the real job and repositories with the
-  selected options honored, useful errors and correct refreshed portfolio totals.
+- A complete authenticated file-only UI upload through the real job and repositories
+  with useful errors, completion feedback and correct refreshed portfolio totals.
 
 ## Schema and verification
 

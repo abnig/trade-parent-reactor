@@ -67,6 +67,7 @@ public class CoinBatchConfiguration {
 		lineMapper.setFieldSetMapper(new CoinRecordFieldSetMapper());
 
 		CoinRecordFileItemReader coinRecordFileItemReader = new CoinRecordFileItemReader(lineMapper);
+		coinRecordFileItemReader.setLinesToSkip(1);
 		// Failed files are atomic: a re-upload always reads its newly staged bytes from record one.
 		coinRecordFileItemReader.setSaveState(false);
 
