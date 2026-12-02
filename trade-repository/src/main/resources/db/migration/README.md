@@ -1,6 +1,6 @@
 # Flyway migrations
 
-Source baseline: `719606a`, 16 November 2026. This shared module packages **V1–V15**
+Source baseline: `719606a`, 16 November 2026. This shared module packages **V1–V16**
 under `classpath:db/migration`. [Data model](../../../../../../docs/project-understanding/DATA_MODEL.md)
 owns the migration ledger, column dictionary and dated catalog evidence.
 
@@ -47,3 +47,14 @@ See [Coin schema notes](../../../../../../coin-order-schema.md) for field mappin
 [Verification](../../../../../../docs/project-understanding/VERIFICATION.md) for which
 upgrade checks ran historically versus the current checkpoint. No database change
 was performed by this documentation reconciliation.
+
+## V16 table retirement — 2 December 2026
+
+[V16__remove_unused_coin_order_and_chat_tables.sql](V16__remove_unused_coin_order_and_chat_tables.sql)
+removes empty retired Coin, order and chat-memory tables. The complete 23-table
+classification and evidence are in the [dated review](../../../../../../docs/project-understanding/DATA_MODEL.md#table-retirement-review--2-december-2026).
+V1–V15 remain immutable. V16 requires reconciled history; it does not repair drift
+or authorize skipping V15. It locks candidates, refuses nonempty tables and uses
+RESTRICT instead of CASCADE. Historical data needs explicit archival/disposition
+before deployment. Flyway history, Batch metadata, the mapped `ledger_balances`
+table, all active application tables and extensions remain.

@@ -168,11 +168,10 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"missing-fund", "malformed-date", "malformed-time", "blank-date", "blank-time", "database-null"})
+    @ValueSource(strings = {"malformed-date", "malformed-time", "blank-date", "blank-time", "database-null"})
     void lateFailureRollsBackRealInsertsAndCorrectedReuploadStartsFromTheBeginning(String failure) throws Exception {
         long before = sequenceValue();
         String csv = file(251, i -> i != 151 ? row(i) : switch (failure) {
-            case "missing-fund" -> row(i).replace("TESTISIN", "MISSING");
             case "malformed-date" -> row(i).replace("01/12/2026", "bad-date");
             case "malformed-time" -> row(i).replace("03:55 PM", "bad-time");
             case "blank-date" -> row(i).replace("01/12/2026", "");
@@ -204,29 +203,51 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     @Test
-    void fixingMissingMasterAllowsReuploadOfTheSameFileWithoutPartialDuplicates() throws Exception {
-        String csv = file(151, i -> i == 151 ? row(i).replace("TESTISIN", "NEWISIN") : row(i));
-        upload(csv, 500);
-        assertThat(repositories.transactions(42).count()).isEqualTo(1);
-        var fund = new MutualFund();
-        fund.setBrokerAccountId(repositories.funds(42).findById(ownedFund).getBrokerAccountId());
-        fund.setMutualFundName("Reconciled synthetic fund");
-        fund.setIsin("NEWISIN");
-        long newFund = repositories.funds(42).save(fund).getMutualFundId();
-        upload(csv, 204);
-        assertThat(repositories.transactions(42).count()).isEqualTo(152);
-        assertThat(repositories.transactions(42).countByMutualFundId(newFund)).isEqualTo(1);
-        assertThat(repositories.transactions(42).countByMutualFundId(ownedFund)).isEqualTo(151);
+    void missingFundIsCreatedOnceAndReusedAcrossWriterBatches() throws Exception {
+        upload(file(251, i -> row(i).replace("TESTISIN", "NEWISIN")), 204);
+        MutualFund fund = repositories.funds(42).findByIsin("NEWISIN").orElseThrow();
+        assertThat(fund.getBrokerAccountId())
+                .isEqualTo(repositories.funds(42).findById(ownedFund).getBrokerAccountId());
+        assertThat(fund.getMutualFundName()).isEqualTo("Example");
+        assertThat(fund.getPlan()).isEqualTo("Direct");
+        assertThat(fund.getFolioNumber()).isEqualTo("0001");
+        assertThat(repositories.funds(42).count()).isEqualTo(2);
+        assertThat(repositories.transactions(42).countByMutualFundId(fund.getMutualFundId())).isEqualTo(251);
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("COMPLETED", 1, 0);
         assertStagingRemoved();
     }
 
     @Test
-    void aForeignOnlyFundCannotBeSelectedOrWrittenByTheUpload() throws Exception {
-        createFund(43, "OTHER-ACCOUNT", "FOREIGN-ONLY");
-        upload(file(151, i -> i == 151 ? row(i).replace("TESTISIN", "FOREIGN-ONLY") : row(i)), 500);
+    void newFundAndTransactionsRollBackTogetherAndRetryCreatesOneFund() throws Exception {
+        String csv = file(251, i -> row(i).replace("TESTISIN", "NEWISIN"));
+        upload(file(251, i -> {
+            String sourceRow = row(i).replace("TESTISIN", "NEWISIN");
+            return i == 151 ? sourceRow.replace(",123.45,", ",,") : sourceRow;
+        }), 500);
+        assertThat(repositories.funds(42).findByIsin("NEWISIN")).isEmpty();
+        assertUnchangedMastersAndForeignData();
         assertThat(repositories.transactions(42).count()).isEqualTo(1);
-        assertThat(repositories.transactions(43).count()).isEqualTo(1);
         assertLastExecution("FAILED", 0, 1);
+        upload(csv, 204);
+        MutualFund fund = repositories.funds(42).findByIsin("NEWISIN").orElseThrow();
+        assertThat(repositories.funds(42).count()).isEqualTo(2);
+        assertThat(repositories.transactions(42).countByMutualFundId(fund.getMutualFundId())).isEqualTo(251);
+        assertStagingRemoved();
+    }
+
+    @Test
+    void foreignOnlyIsinCreatesAnOwnerFundWithoutUsingTheForeignFund() throws Exception {
+        long otherFund = createFund(43, "OTHER-ACCOUNT", "FOREIGN-ONLY");
+        upload(row(1).replace("TESTISIN", "FOREIGN-ONLY"), 204);
+        MutualFund fund = repositories.funds(42).findByIsin("FOREIGN-ONLY").orElseThrow();
+        assertThat(fund.getMutualFundId()).isNotEqualTo(otherFund);
+        assertThat(fund.getBrokerAccountId())
+                .isEqualTo(repositories.funds(42).findById(ownedFund).getBrokerAccountId());
+        assertThat(repositories.transactions(42).countByMutualFundId(fund.getMutualFundId())).isEqualTo(1);
+        assertThat(repositories.transactions(43).countByMutualFundId(otherFund)).isZero();
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("COMPLETED", 1, 0);
         assertStagingRemoved();
     }
 
@@ -296,7 +317,7 @@ class PostgresCoinPersistenceIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"STARTED", "UNKNOWN", "ABANDONED"})
     void runningOrUnsafeInstanceCannotBeRelaunched(String existingStatus) throws Exception {
-        upload(row(1).replace("TESTISIN", "MISSING"), 500);
+        upload(row(1).replace("01/12/2026", "bad-date"), 500);
         // Synthetic metadata states exercise Spring Batch's restart checks without a live service.
         jdbc.update("UPDATE batch_job_execution SET status=?", existingStatus);
         upload(row(1), 409);

@@ -17,10 +17,10 @@ the October implementation; dated results remain in [Verification](project-under
 | [CoinBatchConfiguration](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/config/CoinBatchConfiguration.java) | JDBC Batch infrastructure, synchronous operator, `coin-transaction-upload-job` and `coin-transaction-upload-step`; step-scoped reader/processor; one transaction per file with bounded write batches of 100 |
 | [CoinRecordFileItemReader](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/CoinRecordFileItemReader.java) | Uses the `inputFile` job parameter and a `FlatFileItemReader`; configured to skip one CSV header line |
 | [CoinRecordFieldSetMapper](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java) | Maps all 16 fields; preserves text, requires strict `dd/MM/uuuu` dates and English `hh:mm a` times, parses exact decimals and leaves blank decimals null. Invalid/required fields produce safe binding errors. See [parsing rules](../coin-order-schema.md#field-mapping) |
-| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Filters `PROCESSING` records before lookups. For remaining records, uses owner-bound lookups; rejects missing accounts/funds, mismatched account IDs and unresolved fund IDs; emits a transaction linked to the existing fund. Other identity/posting rules remain incomplete |
+| [CoinRecordProcessor](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java) | Filters `PROCESSING` records before lookups. For remaining records, uses owner-bound lookups; creates missing funds from brokerage facts; rejects missing accounts, mismatched account IDs and unresolved fund IDs; emits a transaction linked to the saved or existing fund. Other identity/posting rules remain incomplete |
 | [CoinRecordWriter](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordWriter.java) | Flattens every row output list into elements; `ClassifierCompositeItemWriter` delegates using `CoinRecordOutboundClassifier` and Spring `SubclassClassifier`. Null/unknown types fail; outputs are grouped by delegate |
 | [Transaction writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java) | Saves every transaction through the owner-bound `MutualFundTxnRepository` in the file transaction; sanitizes database failures before Batch logging/metadata |
-| [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java) | Still a print-only scaffold; the current processor never emits funds because missing funds are rejected |
+| [Fund writer](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundWriter.java) | Still a print-only scaffold; the processor saves missing funds directly through the repository and emits only transactions |
 | [CoinOrderHistoryBatchApplication](../trade-batch-parent/trade-batch-cli/src/main/java/com/trading/coin/CoinOrderHistoryBatchApplication.java) | Configuration/import annotations only; no `main` method or CLI parsing |
 | [Upload controller](../trade-rest/src/main/java/com/trading/controller/MutualFundTxnController.java) | Authenticated multipart `file` calls the upload service with the session owner; returns 204 only when the synchronous job completes |
 
@@ -125,8 +125,18 @@ the existing REST semaphore remains process-local.
 
 ## Missing funds, runtime routing and whole-file atomicity
 
-The user selected **reject missing funds**, **class-based Spring writer delegation**,
-and **whole-file atomicity** on 30 November 2026.
+On 2 December 2026, the user superseded missing-fund rejection: treat the brokerage
+file as authoritative for new funds. On an absent owner-scoped ISIN lookup,
+`CoinRecordProcessor` saves a `MutualFund` with the matched broker account ID and
+the source ISIN, scheme name, plan and folio number. It uses the repository's returned
+ID for the transaction. Saving immediately allows subsequent rows to find the new
+fund before a writer flush. Creation shares the file transaction, so a later failure
+rolls back the fund and its transactions. Database creation failures are sanitized.
+Existing funds are reused without overwriting their metadata.
+
+The 30 November choices of **class-based Spring writer delegation** and
+**whole-file atomicity** remain in effect. Explicit Java types are required for new
+and modified code; the processor and its unit tests contain no `var` declarations.
 
 [`CoinFileImportTasklet`](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/tasklet/CoinFileImportTasklet.java)
 consumes the file in a single `TaskletStep` invocation under `coinTransactionManager`.
@@ -147,7 +157,7 @@ are processing diagnostics, not a substitute for a committed import receipt.
 Longer files hold one database transaction for their full processing duration;
 benchmark transaction duration/locks before production deployment.
 
-The processor no longer creates fund or broker outputs. It sets the existing fund's
+The processor no longer creates fund or broker outputs. It sets the saved or existing fund's
 ID on each transaction and fails safely if the returned fund belongs to another
 account. The existing owner-wide `findByIsin` still selects one result; this guard
 prevents cross-account use but can reject a file when another valid match exists.
@@ -268,15 +278,16 @@ The table retains the original review scope; other gaps remain.
 | Operational follow-up | **C:** one semaphore serializes all users within a REST process; it is not a distributed import lock. The current request waits synchronously. Benchmark realistic files and choose timeout/concurrency limits. Async execution, if required, needs durable file/context lifecycle and an owner-authorized status endpoint, not just an executor replacement. Coin CLI remains optional separate work; REST does not require it. |
 
 The original duplicate-parent and partial-commit scenarios above were inferred
-risks at the mapper-stage snapshot. Missing-fund rejection and whole-file transactions
-have since addressed them; actual persistence now has rollback tests. The three **T** diagnostics ran only in an isolated temporary
+risks at the mapper-stage snapshot. Immediate transactional fund creation and whole-file transactions
+now address repeated rows in one file and partial commits; cross-process creation
+uniqueness remains unresolved; actual persistence now has rollback tests. The three **T** diagnostics ran only in an isolated temporary
 copy; [verification](project-understanding/VERIFICATION.md#coin-field-mapper-and-detailed-review--30-november-2026)
 records their scope and logs.
 
 ### Remaining import decisions
 
-Missing funds are now rejected and the file is one transaction. No master creation
-path is enabled. Remaining decisions:
+Missing funds are now created from brokerage facts and the file is one transaction.
+Missing broker accounts remain rejected. Remaining decisions:
 
 1. Define broker/account/folio/plan/ISIN identity and ambiguity handling.
 2. Define header validation and remaining normalization rules. Date/time format is
@@ -295,7 +306,7 @@ path is enabled. Remaining decisions:
 ### Acceptance evidence still required
 
 - Unambiguous broker/account/folio/plan matching and posting eligibility. Existing-fund
-  persistence, ownership and missing-fund rollback have real PostgreSQL coverage;
+  persistence and ownership have real PostgreSQL coverage;
   matching across ambiguous folios/plans remains open.
 - Overlapping exports, multi-process concurrent imports, unchanged and conflicting
   transactions, and permitted status transitions without duplicate portfolio effects.
@@ -309,6 +320,14 @@ path is enabled. Remaining decisions:
   with useful errors, completion feedback and correct refreshed portfolio totals.
 
 ## Schema and verification
+
+As of 2 December, the prepared but unapplied
+[V16](../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql)
+retires empty Coin audit/identity and order tables, plus unused chat memory.
+It refuses nonempty tables and unexpected dependencies. The older retained-table
+descriptions below describe the schema through V15. See the
+[table review](project-understanding/DATA_MODEL.md#table-retirement-review--2-december-2026)
+for current code references and deployment limits.
 
 [V14](../trade-repository/src/main/resources/db/migration/V14__coin_order_history_import.sql)
 remains immutable. [V15](../trade-repository/src/main/resources/db/migration/V15__remove_coin_row_and_period_tracking.sql)

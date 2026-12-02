@@ -53,8 +53,8 @@ class CoinFileAtomicityIntegrationTest {
     }
 
     @Test
-    void missingFundOnRow151RollsBackTheFirstWrittenBatch() throws Exception {
-        run("missing", BatchStatus.FAILED, 1, List.of(100));
+    void unpersistedFundOnRow151RollsBackTheFirstWrittenBatch() throws Exception {
+        run("unpersisted", BatchStatus.FAILED, 1, List.of(100));
     }
 
     @Test
@@ -94,7 +94,7 @@ class CoinFileAtomicityIntegrationTest {
             fund.setMutualFundId(99L);
             fund.setBrokerAccountId(10L);
             when(funds.findByIsin(anyString())).thenAnswer(call ->
-                    "MISSING".equals(call.getArgument(0)) ? Optional.empty() : Optional.of(fund));
+                    "MISSING".equals(call.getArgument(0)) ? Optional.of(new MutualFund()) : Optional.of(fund));
             beans.registerSingleton("brokers", brokers);
             beans.registerSingleton("funds", funds);
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
@@ -119,15 +119,15 @@ class CoinFileAtomicityIntegrationTest {
                 }
             });
             if (scenario.equals("writer")) assertThat(probe.inserted).isEqualTo(151);
-            if (scenario.equals("missing")) assertThat(execution.getAllFailureExceptions())
-                    .anySatisfy(failure -> assertThat(failure).hasMessage("Coin mutual fund not found"));
+            if (scenario.equals("unpersisted")) assertThat(execution.getAllFailureExceptions())
+                    .anySatisfy(failure -> assertThat(failure).hasMessage("Coin mutual fund does not belong to the matched account"));
         } finally {
             source.shutdown();
         }
     }
 
     private static String row(int i, String scenario) {
-        String isin = i == 151 && scenario.equals("missing") ? "MISSING" : "TESTISIN";
+        String isin = i == 151 && scenario.equals("unpersisted") ? "MISSING" : "TESTISIN";
         String date = i == 151 && scenario.equals("malformed") ? "bad-date" : "30/11/2026";
         return "SYNTHETIC," + isin + ",Example,Direct,BUY,001," + date
                 + ",10:00 AM,0001,10,1,10,COMPLETE," + i + ",example,tag\n";
@@ -147,7 +147,7 @@ class CoinFileAtomicityIntegrationTest {
         ClassifierCompositeItemWriter<BaseOutbound> coinOutboundWriter(Probe probe) {
             var composite = new ClassifierCompositeItemWriter<BaseOutbound>();
             composite.setClassifier(new CoinRecordOutboundClassifier(chunk -> {
-                throw new AssertionError("The processor must not create missing funds");
+                throw new AssertionError("No fund output is expected");
             }, chunk -> {
                 assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
                 probe.batches.add(chunk.size());

@@ -1,10 +1,71 @@
 # Data model and schema evidence
 
-Source baseline: `719606a`, reconciled 16 November 2026. The intended schema is
-**V1–V15**; running databases were not inspected in this task. The retained catalog
+Source baseline: `719606a`, reconciled 16 November 2026. The historical intended schema is
+**V1–V15**; V16 retirement is described in the dated review below; running databases were not inspected in this task. The retained catalog
 snapshot below is dated **7 October 2026** and covers V1–V13-era structures.
 [Migration guidance](../../trade-repository/src/main/resources/db/migration/README.md)
 owns deployment procedure; [Contracts](CONTRACTS_AND_UI.md) owns request/response shapes.
+
+## Table retirement review — 2 December 2026
+
+**C:** Reviewed `8bd66e054bc21d4b2a92a15f944713c18968d0bc` on
+`feature/batch-testing`, including the uncommitted Coin fund-creation changes.
+The following review supersedes earlier descriptions of the retained Coin/order
+tables once V16 is applied. Historical dictionaries and catalog snapshots below
+remain dated evidence, not a claim about the current live database.
+
+| Requested table | Decision | Current code/configuration evidence |
+|---|---|---|
+| `coin_import_file` | Remove if empty | Only historical DDL/docs; current Coin upload uses Spring Batch job metadata |
+| `coin_import_file_fund` | Already dropped by V15; V16 tolerates absence | No current application consumer |
+| `coin_import_period` | Already dropped by V15; V16 tolerates absence | No current application consumer |
+| `coin_import_row` | Already dropped by V15; V16 tolerates absence | No current application consumer |
+| `coin_order_identity` | Remove if empty | No current identity repository; does not implement current filename replay protection |
+| `flyway_schema_history` | Keep | Flyway dependency/configuration and migration tests; stores migration versions/checksums even while startup migration is disabled |
+| `ledger_balances` | Keep | Still explicitly mapped by `LedgerBalances` JPA entity; no active repository found, but not an unreferenced table |
+| `ledger_records` | Keep | `LedgerRecord`, `LedgerRecordRepository`, batch writer and MCP ledger tools |
+| `mutual_fund` | Keep | `OwnedFundRepository`, portfolio CRUD, Coin fund resolution/creation |
+| `mutual_fund_broker_account` | Keep | `OwnedBrokerRepository`, ownership and Coin account lookup |
+| `mutual_fund_order` | Remove if empty | No production Java consumer; referenced by historical migration tests and retired Coin FKs |
+| `mutual_fund_txn` | Keep | `OwnedTxnRepository`, Coin writer and analytics |
+| `mutual_fund_value` | Keep | `OwnedValueRepository`, valuation CRUD and analytics |
+| `password_reset_token` | Keep | `JdbcPasswordRecoveryRepository`, profile-change invalidation |
+| `recovery_answer` | Keep | `JdbcPasswordRecoveryRepository` |
+| `recovery_challenge` | Keep | `JdbcPasswordRecoveryRepository`, profile-change invalidation |
+| `recovery_rate_limit` | Keep | `JdbcPasswordRecoveryRepository` |
+| `roles` | Keep | `JdbcLoginAccountRepository`, `UserRegistrationRepositoryImpl` |
+| `spring_ai_chat_memory` | Remove if empty | V4 DDL only; no chat-memory repository, bean or JDBC memory starter configured in this reactor |
+| `trade_records` | Keep | `TradeRecord`, `TradeRecordRepository`, batch and MCP trade queries |
+| `user_details` | Keep | `JdbcUserProfileRepository`, registration |
+| `user_roles` | Keep | Login role lookup and registration |
+| `users` | Keep | Login, registration, profiles, recovery and portfolio ownership |
+
+Evidence roots:
+[repository implementations](../../trade-repository/src/main/java/com/trading/repository/impl),
+[LedgerBalances](../../trade-model/src/main/java/com/trading/model/LedgerBalances.java),
+[Coin job service](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/service/CoinTransactionUploadJobService.java),
+[MCP dependencies](../../trade-mcp-server/pom.xml), and
+[REST configuration](../../trade-rest/src/main/resources/application.properties).
+
+[V16](../../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql)
+checks and locks all existing candidates before dropping any, refuses nonempty
+tables, and drops children before parents with RESTRICT. It retains all active
+tables, Batch metadata, Flyway history and extensions. `vector_store` was not in
+the requested list and is unchanged. Unexpected database dependencies abort the
+migration transaction rather than being removed with CASCADE.
+
+A standalone equivalent is available in
+[scripts/drop_retired_tables.sql](../../scripts/drop_retired_tables.sql).
+It wraps the same V16 block in an explicit transaction and targets `public`;
+edit its search path for a different application schema. It does not update Flyway
+history and must not be used to bypass pending historical migrations.
+
+**U:** No live catalog, row counts, external applications or old deployed workers
+were inspected. Code disuse alone does not establish that historical data can be
+destroyed. Reconcile actual Flyway history (especially if V15-retired tables still
+exist), archive/reconcile retained records and stop old consumers before deployment.
+V16 is a forward migration, not permission to skip or modify V1–V15. Earlier
+migrations may have their own data transformations; V16's guard applies to V16 only.
 
 ## Entity relationships and access
 

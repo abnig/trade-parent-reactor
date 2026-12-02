@@ -3,6 +3,7 @@ package com.trading.coin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -17,6 +18,8 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import com.trading.coin.batch.model.outbound.BaseOutbound;
 import org.springframework.batch.core.step.StepExecution;
 
 import com.trading.coin.batch.model.inbound.CoinRecord;
@@ -35,11 +38,11 @@ class CoinRecordProcessorTest {
     private final CoinRecord record = record();
 
     CoinRecordProcessorTest() {
-        var parameters = new JobParametersBuilder().addLong("LOGGED_IN_USER", 42L).toJobParameters();
-        var step = mock(StepExecution.class);
+        JobParameters parameters = new JobParametersBuilder().addLong("LOGGED_IN_USER", 42L).toJobParameters();
+        StepExecution step = mock(StepExecution.class);
         when(step.getJobParameters()).thenReturn(parameters);
         processor.beforeStep(step);
-        var account = new MutualFundBrokerAccount();
+        MutualFundBrokerAccount account = new MutualFundBrokerAccount();
         account.setId(10L);
         account.setAccountId("SYNTHETIC");
         when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(account));
@@ -47,9 +50,9 @@ class CoinRecordProcessorTest {
 
     @Test
     void existingFundProducesOnlyALinkedTransactionWithAllSourceFacts() {
-        var fund = fund(10L);
+        MutualFund fund = fund(10L);
         when(funds.findByIsin("TESTISIN")).thenReturn(Optional.of(fund));
-        var outputs = processor.process(record);
+        List<BaseOutbound> outputs = processor.process(record);
         assertThat(outputs).singleElement().isInstanceOfSatisfying(MutualFundTxnOutbound.class, txn -> {
             assertThat(txn.getMutualFundId()).isEqualTo(99L);
             assertThat(txn.getTransactionType()).isEqualTo(TransactionType.BUY);
@@ -82,12 +85,29 @@ class CoinRecordProcessorTest {
     }
 
     @Test
-    void missingFundIsRejectedWithoutCreatingMasters() {
+    void missingFundIsSavedFromBrokerageFactsAndItsReturnedIdLinksTheTransaction() {
         when(funds.findByIsin("TESTISIN")).thenReturn(Optional.empty());
+        when(funds.save(any(MutualFund.class))).thenAnswer(call -> {
+            MutualFund created = call.getArgument(0);
+            assertThat(created.getBrokerAccountId()).isEqualTo(10L);
+            assertThat(created.getIsin()).isEqualTo("TESTISIN");
+            assertThat(created.getMutualFundName()).isEqualTo("Brokerage scheme");
+            assertThat(created.getPlan()).isEqualTo("Direct");
+            assertThat(created.getFolioNumber()).isEqualTo("000123");
+            return fund(10L);
+        });
+        assertThat(processor.process(record)).singleElement()
+                .isInstanceOfSatisfying(MutualFundTxnOutbound.class,
+                        txn -> assertThat(txn.getMutualFundId()).isEqualTo(99L));
+        verify(funds).save(any(MutualFund.class));
+    }
+
+    @Test
+    void fundSaveFailureDoesNotExposeDatabaseDetails() {
+        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.empty());
+        when(funds.save(any(MutualFund.class))).thenThrow(new IllegalStateException("private row"));
         assertThatThrownBy(() -> processor.process(record))
-                .isInstanceOf(IllegalArgumentException.class).hasMessage("Coin mutual fund not found");
-        verify(funds).findByIsin("TESTISIN");
-        verifyNoMoreInteractions(funds);
+                .hasMessage("COIN_FUND_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
     }
 
     @Test
@@ -107,23 +127,26 @@ class CoinRecordProcessorTest {
 
     @Test
     void anUnpersistedFundCannotBeUsed() {
-        var fund = fund(10L);
+        MutualFund fund = fund(10L);
         fund.setMutualFundId(null);
         when(funds.findByIsin("TESTISIN")).thenReturn(Optional.of(fund));
         assertThatThrownBy(() -> processor.process(record)).hasMessage("Coin mutual fund has no persistent ID");
     }
 
     private static MutualFund fund(long accountId) {
-        var fund = new MutualFund();
+        MutualFund fund = new MutualFund();
         fund.setMutualFundId(99L);
         fund.setBrokerAccountId(accountId);
         return fund;
     }
 
     private static CoinRecord record() {
-        var record = new CoinRecord();
+        CoinRecord record = new CoinRecord();
         record.setClientId("SYNTHETIC");
         record.setIsin("TESTISIN");
+        record.setSchemeName("Brokerage scheme");
+        record.setPlan("Direct");
+        record.setFolioNumber("000123");
         record.setTransactionMode("BUY");
         record.setTradeDate(LocalDate.of(2026, 11, 30));
         record.setOrderedAt(LocalTime.of(10, 0));

@@ -44,7 +44,7 @@ class PostgresCoinAtomicityIntegrationTest {
     @TempDir Path directory;
 
     @ParameterizedTest
-    @ValueSource(strings = {"success", "missing-fund", "write-failure"})
+    @ValueSource(strings = {"success", "unpersisted-fund", "write-failure"})
     void wholeFileCommitsOrRollsBackAcrossWriterBatches(String scenario) throws Exception {
         var source = PostgresTestDatabase.dataSource("coin_upload_test");
         var jdbc = new JdbcTemplate(source);
@@ -69,14 +69,14 @@ class PostgresCoinAtomicityIntegrationTest {
             fund.setMutualFundId(99L);
             fund.setBrokerAccountId(10L);
             when(funds.findByIsin(anyString())).thenAnswer(call ->
-                    "MISSING".equals(call.getArgument(0)) ? Optional.empty() : Optional.of(fund));
+                    "MISSING".equals(call.getArgument(0)) ? Optional.of(new MutualFund()) : Optional.of(fund));
             beans.registerSingleton("funds", funds);
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();
             String header = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
                     + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n";
             String csv = header + IntStream.rangeClosed(1, 251).mapToObj(i -> "SYNTHETIC,"
-                    + (scenario.equals("missing-fund") && i == 151 ? "MISSING" : "TESTISIN")
+                    + (scenario.equals("unpersisted-fund") && i == 151 ? "MISSING" : "TESTISIN")
                     + ",Example,Direct,BUY,001,30/11/2026,10:00 AM,0001,10,1,10,COMPLETE," + i + ",example,tag\n")
                     .collect(Collectors.joining());
             Path input = Files.writeString(directory.resolve("input.csv"), csv);
@@ -89,7 +89,7 @@ class PostgresCoinAtomicityIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT fund_id FROM atomic_probe WHERE id=0", Long.class)).isEqualTo(99L);
             assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution", String.class))
                     .isEqualTo(success ? "COMPLETED" : "FAILED");
-            assertThat(probe.inserted).isEqualTo(success ? 251 : scenario.equals("missing-fund") ? 100 : 151);
+            assertThat(probe.inserted).isEqualTo(success ? 251 : scenario.equals("unpersisted-fund") ? 100 : 151);
             assertThat(execution.getStepExecutions()).singleElement().satisfies(step -> {
                 assertThat(step.getCommitCount()).isEqualTo(success ? 1 : 0);
                 assertThat(step.getRollbackCount()).isEqualTo(success ? 0 : 1);

@@ -358,3 +358,75 @@ after correction, including noon/midnight, leap dates and required fields. Full
 `01/12/2026,03:55 PM` as `2026-12-01T15:55`, late malformed/blank date/time rollback
 and corrected retry. No failures/skips or JaCoCo mismatches; no live restart/import.
 See [verification](VERIFICATION.md#coin-export-datetime-format--1-december-2026).
+
+## 2026-12-02 — Create missing Coin funds from brokerage facts
+
+Started clean at `8bd66e054bc21d4b2a92a15f944713c18968d0bc` on
+`feature/batch-testing`; findings include this task's uncommitted changes.
+The user superseded missing-fund rejection: brokerage exports are authoritative
+for creation. The user also requires explicit Java types, never `var`; this is
+retained in [AGENTS.md](../../AGENTS.md).
+
+**C:** [CoinRecordProcessor](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java)
+uses lazy resolve-or-create by owner-scoped ISIN. Its `createFund` saves the matched
+broker account ID, source ISIN, scheme name, plan and folio, then uses the returned
+persistent ID in the transaction. Saving immediately makes the fund visible to
+later rows in the same file transaction; creation failures use sanitized diagnostics.
+Existing funds are reused, and missing accounts/account mismatches remain errors.
+The processor and its unit tests now use explicit types throughout.
+See the [current contract](../COIN_BATCH_RUNBOOK.md#missing-funds-runtime-routing-and-whole-file-atomicity).
+
+**U:** Owner-wide first-match ISIN ambiguity, cross-process creation races and
+transaction-level deduplication remain open. This change does not update existing
+fund metadata or create missing broker accounts. No application database or service
+was changed; no commit or push was requested.
+
+**T:** Full `mvn -o verify -Pdev` passed **308 tests**, with no failures, errors
+or skips, including seven processor cases and 22 real PostgreSQL persistence cases.
+New coverage verifies brokerage field mapping/generated-ID linkage, one new fund
+reused across 251 rows, owner-isolated creation for a foreign-only ISIN, and rollback
+of both fund and transactions followed by a successful same-filename retry.
+The sandbox attempt failed at Mockito JVM attachment; the approved external rerun
+passed. `git diff --check` passed. No live browser upload was performed.
+
+## 2026-12-02 — Audit unused tables and prepare V16 retirement
+
+Reviewed `8bd66e054bc21d4b2a92a15f944713c18968d0bc`, branch
+`feature/batch-testing`, preserving the prior uncommitted Coin fund-creation changes.
+The user requested a code-reference audit of 23 tables and a new schema version.
+
+**C:** The [complete table review](DATA_MODEL.md#table-retirement-review--2-december-2026)
+identifies seven retired tables: five Coin tables, `mutual_fund_order` and
+`spring_ai_chat_memory`. Three Coin tables were already dropped by V15.
+`ledger_balances` remains mapped by `LedgerBalances` and is retained; Flyway
+history is framework-owned and retained. The other 14 tables have active consumers.
+
+[V16](../../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql)
+locks/checks existing candidates and refuses nonempty tables before any drops.
+Dependency-ordered RESTRICT drops preserve unexpected external objects by failing
+and rolling back. V1–V15 are unchanged; no live migration was applied.
+
+**T:** `mvn -o -pl trade-rest -am test -Dtest=PostgresUnusedTableMigrationTest
+-Dsurefire.failIfNoSpecifiedTests=false` passed all three PostgreSQL cases:
+V15-to-V16 migration/Flyway validation/no-op rerun, preservation of active/framework
+tables, refusal of nonempty chat memory, and rollback for an external view dependency.
+The initial sandbox run could not access Docker; the approved external rerun passed.
+The fixture uses real V2/V3/V5–V15 DDL and the V4 chat-table DDL, excluding unrelated
+vector/extension setup; this is not proof of a complete fresh V1–V16 installation.
+
+**U:** No live schema/history, row counts or external consumers were inspected.
+Nonempty historical records need archival/disposition; V16 does not infer permission
+to delete them or bypass earlier migrations. No service restart, commit or push.
+
+## 2026-12-02 — Standalone retirement drop script
+
+At the same `8bd66e0` checkout, preserving existing uncommitted work, added
+[scripts/drop_retired_tables.sql](../../scripts/drop_retired_tables.sql) at the
+user's request. It wraps the exact V16 retirement block in BEGIN/COMMIT with
+an explicit public search path. All seven candidate names, empty-table guards,
+locks and dependency-ordered RESTRICT drops are unchanged. It does not update
+Flyway history or authorize bypassing pending migrations.
+
+**T:** Verified the script's DO block matches V16 byte-for-byte and
+`git diff --check` passed. V16's three PostgreSQL tests passed in the preceding
+task; the standalone wrapper was not executed against a database. No live changes.

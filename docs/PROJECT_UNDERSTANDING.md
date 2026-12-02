@@ -18,8 +18,9 @@ tools. The Coin importer is an unfinished rewrite. As of 30 November, the upload
 controller stages files and invokes `coin-transaction-upload-job` in an isolated
 context. The field mapper populates all 16 fields; the user confirmed required
 `dd/MM/yyyy` trade dates and `hh:mm AM/PM` order times on 1 December. It parses these
-strictly with English AM/PM and exact decimals. Missing funds are rejected and existing fund IDs are
-attached to transactions. Runtime class-based writer routing runs within one
+strictly with English AM/PM and exact decimals. As of 2 December, missing funds are created from brokerage CSV facts through the
+owner-scoped repository; the saved fund ID is attached to each transaction. Existing
+funds are reused. Fund creation participates in whole-file rollback. Runtime class-based writer routing runs within one
 whole-file transaction; transactions are saved through the owner-scoped JDBC
 repository. Real PostgreSQL persistence, rollback and fresh-upload retry are tested.
 Owner plus original filename now identifies the job instance: completed filenames
@@ -37,8 +38,9 @@ completion and closes its context. See [Batch architecture](../trade-batch-paren
 
 REST uses four owner-scoped primary repository beans and explicit owner IDs for
 analytics. Legacy trade/ledger and MCP data remain global. Orders and Coin audit
-tables remain in SQL migrations even though their Java import/order repositories
-were removed. Module boundaries are summarized in [Architecture](../ARCHITECTURE.md).
+tables were retained through V15 after their Java import/order repositories were
+removed. The unapplied V16 migration now retires empty unused Coin/order/chat
+tables; see the [23-table review](project-understanding/DATA_MODEL.md#table-retirement-review--2-december-2026). Module boundaries are summarized in [Architecture](../ARCHITECTURE.md).
 
 ## Reading map
 

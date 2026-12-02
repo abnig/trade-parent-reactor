@@ -436,3 +436,35 @@ The earlier 206-test run was the latest executed backend result at that date.
 creates fixed-purpose disposable PostgreSQL 16 containers; startup failures fail
 tests. Recovery mail is mocked, and H2 contexts use in-memory schemas. Build/report
 commands are maintained in [README](../../README.md#build-and-test).
+
+## Coin missing-fund creation — 2 December 2026
+
+At `8bd66e054bc21d4b2a92a15f944713c18968d0bc` on `feature/batch-testing`,
+plus the uncommitted processor/test/documentation changes, full
+`mvn -o verify -Pdev` passed **308 tests** (60 core, 4 CLI, 244 REST), with
+zero failures/errors/skips. The sandbox attempt could not initialize Mockito's
+self-attaching agent; the approved external rerun passed.
+
+[CoinRecordProcessorTest](../../trade-batch-parent/trade-batch-core/src/test/java/com/trading/coin/CoinRecordProcessorTest.java)
+covers authoritative source fields, returned persistent ID linkage and sanitized
+creation failures, alongside existing-fund/account/filter guards.
+[PostgresCoinPersistenceIntegrationTest](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java)
+passed 22 cases, including one created fund reused across 251 rows, owner isolation
+when only another owner has the ISIN, and fund/transaction rollback with successful
+whole-file retry. Atomicity probes now use an invalid existing fund for lookup
+failure rather than expecting missing-fund rejection. `git diff --check` passed.
+No deployed service or application database was changed; concurrent creation and
+live browser-to-job behavior were not tested.
+
+## Unused table retirement V16 — 2 December 2026
+
+At `8bd66e054bc21d4b2a92a15f944713c18968d0bc` plus the uncommitted V16/test/docs
+changes and prior Coin changes, the targeted Maven reactor command
+`mvn -o -pl trade-rest -am test -Dtest=PostgresUnusedTableMigrationTest -Dsurefire.failIfNoSpecifiedTests=false`
+passed **3 tests**, zero failures/errors/skips. Docker access required an approved
+rerun outside the sandbox. [PostgresUnusedTableMigrationTest](../../trade-rest/src/test/java/com/trading/orders/PostgresUnusedTableMigrationTest.java)
+verifies real PostgreSQL V15-to-V16 cleanup, Flyway history/validation/rerun,
+active-table retention, nonempty-data refusal and transactional rollback when an
+unexpected view depends on a retired table. Uses V2/V3/V5–V15 and V4's chat DDL;
+unrelated V1/vector initialization and live deployment were not tested.
+The prior 308-test result predates V16; the full suite was not rerun for this task.

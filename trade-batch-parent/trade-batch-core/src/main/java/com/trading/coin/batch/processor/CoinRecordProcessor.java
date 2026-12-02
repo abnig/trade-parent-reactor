@@ -12,11 +12,14 @@ import org.springframework.batch.infrastructure.item.ItemProcessor;
 import com.trading.coin.batch.model.inbound.CoinRecord;
 import com.trading.coin.batch.model.outbound.BaseOutbound;
 import com.trading.coin.batch.model.outbound.MutualFundTxnOutbound;
+import com.trading.model.MutualFund;
+import com.trading.model.MutualFundBrokerAccount;
+import com.trading.coin.service.CoinBatchFailure;
 import com.trading.model.enums.TransactionType;
 import com.trading.repository.MutualFundBrokerAccountRepository;
 import com.trading.repository.MutualFundRepository;
 
-/** Filters processing orders, then resolves existing masters for remaining records. */
+/** Filters processing orders, then resolves or creates funds for remaining records. */
 public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseOutbound>>, StepExecutionListener {
     private Long loggedInUser;
     private final MutualFundBrokerAccountRepository brokers;
@@ -33,12 +36,12 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
             return null;
         }
 
-        var account = brokers.findbyOwnerUserId(loggedInUser).stream()
+        MutualFundBrokerAccount account = brokers.findbyOwnerUserId(loggedInUser).stream()
                 .filter(candidate -> Objects.equals(candidate.getAccountId(), item.getClientId()))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Coin broker account not found"));
-        var fund = funds.findByIsin(item.getIsin())
-                .orElseThrow(() -> new IllegalArgumentException("Coin mutual fund not found"));
+        MutualFund fund = funds.findByIsin(item.getIsin())
+                .orElseGet(() -> createFund(item, account));
         if (!Objects.equals(fund.getBrokerAccountId(), account.getId())) {
             throw new IllegalArgumentException("Coin mutual fund does not belong to the matched account");
         }
@@ -46,7 +49,7 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
             throw new IllegalArgumentException("Coin mutual fund has no persistent ID");
         }
 
-        var transaction = new MutualFundTxnOutbound();
+        MutualFundTxnOutbound transaction = new MutualFundTxnOutbound();
         transaction.setMutualFundId(fund.getMutualFundId());
         transaction.setTransactionType(TransactionType.valueOf(item.getTransactionMode()));
         transaction.setSettlementId(item.getSettlementId());
@@ -59,6 +62,20 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
         transaction.setRemarks(item.getRemarks());
         transaction.setTag(item.getTag());
         return List.of(transaction);
+    }
+
+    private MutualFund createFund(CoinRecord item, MutualFundBrokerAccount account) {
+        MutualFund fund = new MutualFund();
+        fund.setBrokerAccountId(account.getId());
+        fund.setIsin(item.getIsin());
+        fund.setMutualFundName(item.getSchemeName());
+        fund.setPlan(item.getPlan());
+        fund.setFolioNumber(item.getFolioNumber());
+        try {
+            return funds.save(fund);
+        } catch (RuntimeException failure) {
+            throw CoinBatchFailure.sanitized("FUND_WRITE", failure);
+        }
     }
 
     @Override
