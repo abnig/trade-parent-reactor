@@ -1,6 +1,6 @@
 # Flyway migrations
 
-Source baseline: `719606a`, 16 November 2026. This shared module packages **V1–V16**
+Source baseline: `719606a`, 16 November 2026, with dated additions below. This shared module packages **V1–V17**
 under `classpath:db/migration`. [Data model](../../../../../../docs/project-understanding/DATA_MODEL.md)
 owns the migration ledger, column dictionary and dated catalog evidence.
 
@@ -58,3 +58,14 @@ or authorize skipping V15. It locks candidates, refuses nonempty tables and uses
 RESTRICT instead of CASCADE. Historical data needs explicit archival/disposition
 before deployment. Flyway history, Batch metadata, the mapped `ledger_balances`
 table, all active application tables and extensions remain.
+
+## V17 shared Upstox candles — 3 December 2026
+
+[V17__upstox_historical_candles.sql](V17__upstox_historical_candles.sql) adds one
+shared market-data table with no user or account relationship. It stores the seven
+SDK candle array values plus instrument/unit/interval and the latest write time.
+The service now saves successful responses through a transactional JDBC upsert,
+so V17 must be applied before fetching nonempty responses. It does not enable
+Flyway, change V1–V16, or apply itself to a running database. Reconcile actual
+history before normal migration; do not skip preceding migrations or repair
+checksums to hide drift. See the [schema contract](../../../../../../docs/project-understanding/DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026).

@@ -2,6 +2,13 @@ package com.trading.repository.market;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -14,7 +21,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.core.env.MapPropertySource;
 
 import com.squareup.okhttp.MediaType;
@@ -35,6 +44,7 @@ class UpstoxHistoricalCandleServiceTest {
             ]}}
             """;
     private final AtomicReference<Request> request = new AtomicReference<>();
+    private final UpstoxHistoricalCandleRepository repository = mock(UpstoxHistoricalCandleRepository.class);
 
     private UpstoxHistoricalCandleService service(String json, int status, String token, String instrument,
             String unit, int interval, String instant) {
@@ -46,7 +56,7 @@ class UpstoxHistoricalCandleServiceTest {
                     .body(ResponseBody.create(MediaType.parse("application/json"), json)).build();
         });
         return new UpstoxHistoricalCandleService(token, instrument, unit, interval,
-                Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), api);
+                Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), api, repository);
     }
 
     private UpstoxHistoricalCandleService service(String json, int status) {
@@ -69,6 +79,7 @@ class UpstoxHistoricalCandleServiceTest {
                 new BigDecimal("84897.32"), new BigDecimal("84982.23"),
                 new BigDecimal("84231.87"), new BigDecimal("84483.08"),
                 BigDecimal.ZERO, BigDecimal.ZERO);
+        verify(repository).saveCandles("BSE_INDEX|SENSEX", "days", 1, response.getData().getCandles());
     }
 
     @ParameterizedTest
@@ -113,6 +124,7 @@ class UpstoxHistoricalCandleServiceTest {
         assertThatThrownBy(service::fetchHistoricalCandles)
                 .hasMessage("Configure upstox.access-token or UPSTOX_ACCESS_TOKEN");
         assertThat(request.get()).isNull();
+        verifyNoInteractions(repository);
     }
 
     @Test
@@ -120,11 +132,13 @@ class UpstoxHistoricalCandleServiceTest {
         assertThatThrownBy(service("private provider data", 401)::fetchHistoricalCandles)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Upstox historical candle request failed (HTTP 401)").hasNoCause();
+        verifyNoInteractions(repository);
     }
 
     @Test
     void returnsTheExactSdkResponseWithoutDomainMapping() {
-        GetHistoricalCandleResponse expected = new GetHistoricalCandleResponse();
+        GetHistoricalCandleResponse expected = UpstoxHistoricalCandleService.createApi(TOKEN)
+                .getApiClient().getJSON().deserialize(SAMPLE, GetHistoricalCandleResponse.class);
         HistoryV3Api api = new HistoryV3Api() {
             @Override
             public GetHistoricalCandleResponse getHistoricalCandleData1(String instrumentKey, String unit,
@@ -134,7 +148,7 @@ class UpstoxHistoricalCandleServiceTest {
         };
         UpstoxHistoricalCandleService service = new UpstoxHistoricalCandleService(
                 TOKEN, "BSE_INDEX|SENSEX", "days", 1,
-                Clock.fixed(Instant.parse("2026-12-01T19:00:00Z"), ZoneOffset.UTC), api);
+                Clock.fixed(Instant.parse("2026-12-01T19:00:00Z"), ZoneOffset.UTC), api, repository);
         assertThat(service.fetchHistoricalCandles()).isSameAs(expected);
     }
 
@@ -143,6 +157,7 @@ class UpstoxHistoricalCandleServiceTest {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(
                     new MapPropertySource("test", Map.of("upstox.access-token", "")));
+            context.registerBean(UpstoxHistoricalCandleRepository.class, () -> repository);
             context.register(UpstoxHistoricalCandleService.class);
             context.refresh();
             UpstoxHistoricalCandleService service = context.getBean(UpstoxHistoricalCandleService.class);
@@ -159,5 +174,28 @@ class UpstoxHistoricalCandleServiceTest {
                 "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX", "hours", 0,
                 "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void passesConfiguredInstrumentAndIntervalToPersistence() {
+        GetHistoricalCandleResponse response = service(SAMPLE, 200, TOKEN, "NSE_INDEX|Nifty 50",
+                "minutes", 5, "2026-12-01T19:00:00Z").fetchHistoricalCandles();
+        verify(repository).saveCandles("NSE_INDEX|Nifty 50", "minutes", 5, response.getData().getCandles());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "{}", "{\"status\":\"error\"}",
+            "{\"status\":\"success\"}", "{\"status\":\"success\",\"data\":{\"candles\":null}}"})
+    void incompleteOrUnsuccessfulResponsesAreNeverPersisted(String json) {
+        assertThatThrownBy(service(json, 200)::fetchHistoricalCandles)
+                .isInstanceOf(IllegalStateException.class).hasNoCause();
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    void databaseFailureIsNotReportedAsASuccessfulFetchOrAnHttpFailure() {
+        DataAccessResourceFailureException failure = new DataAccessResourceFailureException("Synthetic DB outage");
+        doThrow(failure).when(repository).saveCandles(anyString(), anyString(), anyInt(), anyList());
+        assertThatThrownBy(service(SAMPLE, 200)::fetchHistoricalCandles).isSameAs(failure);
     }
 }

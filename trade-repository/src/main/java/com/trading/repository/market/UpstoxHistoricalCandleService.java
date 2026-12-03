@@ -19,7 +19,7 @@ import com.upstox.auth.OAuth;
 
 import io.swagger.client.api.HistoryV3Api;
 
-/** Fetches yesterday through today without persisting data or scheduling API calls. */
+/** Fetches yesterday through today and saves shared candles; does not schedule API calls. */
 @Service
 @PropertySource(value = "classpath:upstox.properties", ignoreResourceNotFound = true)
 public class UpstoxHistoricalCandleService {
@@ -35,18 +35,21 @@ public class UpstoxHistoricalCandleService {
     private final int interval;
     private final Clock clock;
     private final HistoryV3Api historyApi;
+    private final UpstoxHistoricalCandleRepository candleRepository;
 
     @Autowired
     public UpstoxHistoricalCandleService(
             @Value("${upstox.access-token:${UPSTOX_ACCESS_TOKEN:}}") String accessToken,
             @Value("${upstox.historical.instrument-key:" + DEFAULT_INSTRUMENT_KEY + "}") String instrumentKey,
             @Value("${upstox.historical.unit:" + DEFAULT_UNIT + "}") String unit,
-            @Value("${upstox.historical.interval:" + DEFAULT_INTERVAL + "}") int interval) {
-        this(accessToken, instrumentKey, unit, interval, Clock.system(MARKET_ZONE), createApi(accessToken));
+            @Value("${upstox.historical.interval:" + DEFAULT_INTERVAL + "}") int interval,
+            UpstoxHistoricalCandleRepository candleRepository) {
+        this(accessToken, instrumentKey, unit, interval, Clock.system(MARKET_ZONE), createApi(accessToken),
+                candleRepository);
     }
 
     UpstoxHistoricalCandleService(String accessToken, String instrumentKey, String unit, int interval,
-            Clock clock, HistoryV3Api historyApi) {
+            Clock clock, HistoryV3Api historyApi, UpstoxHistoricalCandleRepository candleRepository) {
         if (instrumentKey == null || instrumentKey.isBlank() || !instrumentKey.contains("|")
                 || instrumentKey.contains("%")) {
             throw new IllegalArgumentException("Configure a raw Upstox instrument key containing a pipe");
@@ -66,6 +69,7 @@ public class UpstoxHistoricalCandleService {
         this.interval = interval;
         this.clock = Objects.requireNonNull(clock).withZone(MARKET_ZONE);
         this.historyApi = Objects.requireNonNull(historyApi);
+        this.candleRepository = Objects.requireNonNull(candleRepository);
     }
 
     static HistoryV3Api createApi(String accessToken) {
@@ -92,8 +96,9 @@ public class UpstoxHistoricalCandleService {
         }
         LocalDate today = LocalDate.now(clock);
         LocalDate yesterday = today.minusDays(1);
+        GetHistoricalCandleResponse response;
         try {
-            return historyApi.getHistoricalCandleData1(
+            response = historyApi.getHistoricalCandleData1(
                     instrumentKey, unit, interval, today.toString(), yesterday.toString());
         } catch (ApiException failure) {
             // SDK exception bodies/headers may contain private data; do not propagate them.
@@ -102,5 +107,12 @@ public class UpstoxHistoricalCandleService {
         } catch (RuntimeException failure) {
             throw new IllegalStateException("Upstox historical candle request or response failed");
         }
+        if (response == null || response.getStatus() != GetHistoricalCandleResponse.StatusEnum.SUCCESS
+                || response.getData() == null || response.getData().getCandles() == null) {
+            throw new IllegalStateException("Upstox historical candle response is incomplete or unsuccessful");
+        }
+        // The repository transaction starts after the HTTP request and rolls back the whole response on failure.
+        candleRepository.saveCandles(instrumentKey, unit, interval, response.getData().getCandles());
+        return response;
     }
 }

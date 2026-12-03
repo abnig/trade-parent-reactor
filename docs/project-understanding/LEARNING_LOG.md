@@ -497,3 +497,62 @@ scan), zero failures/errors/skips. The clean build removes stale custom-model
 bytecode. Tests verify SDK response identity and original candle shape instead of
 custom domain validation. `git diff --check` passed. No new live API call or full
 regression run; existing unrelated test-helper changes remain untouched.
+
+## 2026-12-03 — Repair REST PostgreSQL test-container lifetime
+
+Investigated `9806c6257492e2f401b8ac203b0b7877ca7a58f0` on
+`feature/batch-testing`, including staged Upstox SDK/service/documentation work
+and a staged `PostgresTestDatabase.java` edit. Preserved unrelated staged changes.
+
+**C:** [PostgresTestDatabase.container](../../trade-rest/src/test/java/com/trading/support/PostgresTestDatabase.java)
+returned a container from inside try-with-resources, closing it before JDBC URL
+lookup. Removed the premature close so cached containers survive for the test JVM
+and Testcontainers manages cleanup. All locals in this helper now use explicit
+types. Existing direct-data-source and Spring dynamic-property consumers need the
+same lifetime; production repositories and REST APIs did not require changes.
+
+**T:** With Docker available, `PostgresBrokerAccountUniquenessTest` reproduced
+three mapped-port errors before the fix and passed all three unchanged tests after
+it. Full `mvn -o clean verify -Pdev` then passed all nine reactor projects and
+**323 tests**, including **247 REST tests**, with zero failures/errors/skips or
+JaCoCo class mismatches. See [commands, logs and limits](VERIFICATION.md#rest-postgresql-test-container-lifetime-repair--3-december-2026).
+
+**Environment:** The sandbox initially blocked Mockito attachment; the external
+rerun found Docker stopped. Starting Docker Desktop enabled disposable PostgreSQL
+tests. No application database was used, no application service was restarted,
+and no commit or push was performed. `git diff --check` passed.
+
+## 2026-12-03 — Persist shared Upstox historical candles
+
+Started at `0ee617cf7f9ae588442fac409c251c0fdb4ef1cf` on `feature/batch-testing`,
+preserving the uncommitted REST-repair learning entry. The user requested both a
+table and saving fetched responses, and explicitly chose shared market data with
+no user/account association.
+
+**C:** [V17 and column mapping](DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026)
+define `upstox_historical_candle`: request instrument/unit/interval plus the seven
+array values (timestamp, open, high, low, close, volume, open interest) and write
+time. The composite instrument/unit/interval/timestamp key prevents duplicates;
+NUMERIC retains exact prices and TIMESTAMPTZ retains the instant. India market
+dates must be derived in Asia/Kolkata, not from the UTC date.
+
+[UpstoxHistoricalCandleService.fetchHistoricalCandles](../../trade-repository/src/main/java/com/trading/repository/market/UpstoxHistoricalCandleService.java)
+now validates a successful complete response, saves via
+[JdbcUpstoxHistoricalCandleRepository.saveCandles](../../trade-repository/src/main/java/com/trading/repository/market/JdbcUpstoxHistoricalCandleRepository.java),
+then returns the original SDK response. The JDBC repository validates/matches
+array values, uses bound SQL and refreshes existing rows with ON CONFLICT.
+One response saves atomically after the HTTP call; malformed rows or database
+failures leave existing data unchanged. Empty responses do not erase history.
+No custom response model, owner scope, new endpoint, scheduling or dependency.
+
+**T:** The 34 focused tests and full `mvn -o clean verify -Pdev` passed. The full
+build passed all nine projects and **344 tests**, zero failures/errors/skips or
+JaCoCo class mismatches. PostgreSQL cases cover mapping, precision, timezones,
+series identity, repeat refresh, invalid rows, transactional insert/update
+rollback and retry. `git diff --check` passed. See [verification](VERIFICATION.md#shared-upstox-candle-persistence--3-december-2026).
+
+**U:** V17 tests isolate the migration with an explicit V16 baseline in disposable
+PostgreSQL; a fresh V1–V17 installation and deployed migration history remain
+unverified. Application Flyway stays disabled; V17 must be deployed before saving
+nonempty responses. No live API request, application database migration, service
+restart, commit or push was performed.
