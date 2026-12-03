@@ -6,6 +6,33 @@ Results below are dated execution records, not assertions about a running deploy
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
 
+## REST PostgreSQL test-container lifetime repair — 3 December 2026
+
+At `9806c6257492e2f401b8ac203b0b7877ca7a58f0` on `feature/batch-testing`,
+the working tree included staged Upstox SDK/service/documentation changes and a
+staged edit to the PostgreSQL test helper. The unrelated staged work was preserved.
+
+- **C:** [PostgresTestDatabase.container](../../trade-rest/src/test/java/com/trading/support/PostgresTestDatabase.java)
+  wrapped the cached container in try-with-resources, stopping it before either
+  `dataSource` or the deferred properties from `configure` could obtain its JDBC
+  URL. Removed that local close: the cache retains containers for the test JVM,
+  and Testcontainers handles cleanup. All helper locals now use explicit types.
+- **T:** With Docker running, the existing `PostgresBrokerAccountUniquenessTest`
+  reproduced **3 errors** with `Mapped port can only be obtained after the container
+  is started`; the same three cases passed after the fix, without changing the tests.
+  Command: `mvn -o -pl trade-rest -am test -Pdev -Dtest=PostgresBrokerAccountUniquenessTest -Dsurefire.failIfNoSpecifiedTests=false`.
+  Logs: `/tmp/trade-rest-postgres-before.log`, `/tmp/trade-rest-postgres-after.log`.
+- **Environment:** The initial sandbox build failed at Mockito agent attachment.
+  The permitted external rerun then found Docker stopped. Docker Desktop was
+  started for disposable PostgreSQL tests; application databases were not used.
+- **T:** The permitted external `mvn -o clean verify -Pdev` passed all **nine
+  reactor projects** and **323 tests** (12 repository, 60 batch core, 4 CLI,
+  247 REST), with zero failures/errors/skips and no JaCoCo class mismatches.
+  Log: `/tmp/trade-rest-full-verify.log`. This includes the previously staged
+  Upstox service tests and all existing PostgreSQL suites. `git diff --check`
+  passed. No production code, POM, schema or API change was needed for this repair;
+  no application service restart, commit or push was performed.
+
 ## Coin export date/time format — 1 December 2026
 
 At `6d2d0054e269d8ba8e7c4fc0027f2c82ae53bbee` on `feature/batch-testing`, preserved
@@ -468,3 +495,41 @@ active-table retention, nonempty-data refusal and transactional rollback when an
 unexpected view depends on a retired table. Uses V2/V3/V5–V15 and V4's chat DDL;
 unrelated V1/vector initialization and live deployment were not tested.
 The prior 308-test result predates V16; the full suite was not rerun for this task.
+
+## Upstox historical candle service — 2 December 2026
+
+At `9806c6257492e2f401b8ac203b0b7877ca7a58f0` plus the new model/SDK/service/tests,
+all reactor modules passed `mvn -o verify -Pdev
+-Dtest=UpstoxHistoricalCandleServiceTest,RestWorkspaceStartupTest
+-Dsurefire.failIfNoSpecifiedTests=false`. **19 selected tests passed** (18 service,
+1 REST startup scan), zero failures/errors/skips. This is not a full-suite result.
+
+[UpstoxHistoricalCandleServiceTest](../../trade-repository/src/test/java/com/trading/repository/market/UpstoxHistoricalCandleServiceTest.java)
+intercepts the real SDK HTTP client and verifies exact URL encoding, Accept/Bearer,
+India date boundaries, configuration, seven-field response mapping, decimal/large
+integer precision, empty data, malformed responses and safe errors. Initial failures
+identified SDK 1.30's default wildcard Accept and omitted authentication; explicit
+headers fixed both. SDK download/model compile required approved Maven-cache access;
+the final selected-test reactor verification ran in the sandbox.
+
+A subsequent user-authorized live request through the actual service succeeded;
+the token was supplied only in process memory and no response file was stored.
+The pre-existing `PostgresTestDatabase.java` edit was preserved; PostgreSQL and full
+regression tests were not executed.
+
+The later user-requested local properties integration was verified with the same
+selected-test command: all modules built and all 19 tests passed again. A Spring
+context loaded the ignored `upstox.properties` resource and initialized the service;
+credential values were not displayed. `git check-ignore` confirmed the source file
+is excluded; it is intentionally available as a local classpath resource.
+
+### SDK-only response follow-up — 2 December 2026
+
+After removing the custom model/mapper at the user's request, all reactor modules
+passed `mvn -o clean verify -Pdev -Dtest=UpstoxHistoricalCandleServiceTest,RestWorkspaceStartupTest -Dsurefire.failIfNoSpecifiedTests=false`.
+**13 selected tests passed** (12 service, 1 REST scan), no failures/errors/skips.
+The service returns the SDK response object unchanged; tests assert identity,
+SDK candle structure and retained request/precision behavior. Custom-model
+validation tests were replaced because that conversion no longer exists. The
+clean build removes obsolete custom-model class files. Earlier live-call evidence
+predates this follow-up; no live call or full regression suite was rerun.

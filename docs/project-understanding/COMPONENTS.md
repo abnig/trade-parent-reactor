@@ -86,3 +86,72 @@ provides Hikari/JDBC/tool callback wiring;
 and [TradeMcpServerResources](../../trade-mcp-server/src/main/java/com/trading/mcp/resources/TradeMcpServerResources.java)
 define the read interfaces. [MCP contracts](WORKFLOWS.md#mcp-contracts-and-independent-runtime)
 record SQL semantics and runtime gaps.
+
+## Upstox historical candle service — 2 December 2026
+
+**C:** Added at `9806c6257492e2f401b8ac203b0b7877ca7a58f0` plus uncommitted
+changes. [UpstoxHistoricalCandleService](../../trade-repository/src/main/java/com/trading/repository/market/UpstoxHistoricalCandleService.java)
+is a constructor-configured Spring `@Service` in `trade-repository`.
+`fetchHistoricalCandles()` calls SDK `HistoryV3Api.getHistoricalCandleData1`
+with today's India calendar date as `toDate` and yesterday as `fromDate`.
+Defaults are named constants; injected settings remain final after construction.
+
+| Setting | Default / source |
+|---|---|
+| `upstox.access-token` | External token; falls back to `UPSTOX_ACCESS_TOKEN` |
+| `upstox.historical.instrument-key` | `BSE_INDEX\|SENSEX` (raw pipe, not percent-encoded) |
+| `upstox.historical.unit` | `days` |
+| `upstox.historical.interval` | `1` |
+
+Example non-secret application configuration:
+
+```properties
+upstox.historical.instrument-key=BSE_INDEX|SENSEX
+upstox.historical.unit=days
+upstox.historical.interval=1
+```
+
+The service optionally loads `classpath:upstox.properties`. At the user's request,
+the local token and settings are stored in
+`trade-repository/src/main/resources/upstox.properties`, excluded by `.gitignore`
+and created with owner-only file permissions. No credential value is documented
+or committed. Maven includes this local resource in built artifacts, so those
+artifacts also contain local credentials. External properties/environment remain
+available for other installations. No token is required merely to start the
+application, but an invocation without one fails before HTTP. A dedicated
+`ApiClient` avoids changing SDK global authentication. Connect/read timeouts
+are 10/30 seconds. SDK 1.30's V3 method defaults to `Accept: */*` and has an
+empty authentication-scheme list, so the service explicitly sets JSON Accept
+and Bearer Authorization as well as configuring OAuth. API errors expose only
+a safe message/status, not the SDK response body, headers or exception chain.
+
+The requested `com.upstox.api:upstox-java-sdk:1.30` dependency is in
+[trade-model/pom.xml](../../trade-model/pom.xml).
+The service directly returns the SDK's `com.upstox.api.GetHistoricalCandleResponse`,
+including SDK `HistoricalCandleData` and its `List<List<Object>>` candles.
+The user explicitly requested SDK domain types instead of a custom model;
+the custom `HistoricalCandleResponse` and its mapping code have been removed.
+SDK timestamps remain strings and candle arrays retain their original shape.
+The dedicated SDK Gson instance still parses Object numbers as BigDecimal to
+preserve decimal and large integer precision. No custom candle validation or
+immutable-domain conversion is applied.
+
+Usage from an injected service:
+
+```java
+GetHistoricalCandleResponse response = upstoxHistoricalCandleService.fetchHistoricalCandles();
+List<List<Object>> candles = response.getData().getCandles();
+```
+
+The service performs no scheduling or persistence and adds no REST/MCP endpoint.
+Yesterday is the preceding calendar day, not a trading-calendar lookup; no candle
+is invented for a date the provider omits. Official contract:
+[Upstox V3 historical candles](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/).
+
+**T:** Real SDK request construction/JSON parsing is tested using an in-process
+HTTP interceptor, including the requested SENSEX URL, headers, configuration,
+India date boundaries, precision, empty data, direct SDK response identity and error handling. See
+[verification](VERIFICATION.md#upstox-historical-candle-service--2-december-2026).
+**R:** A user-authorized live call succeeded on 2 December using an ephemeral
+process token. No API response file or market records were stored. The subsequent
+user request to retain the token in a local properties file is documented above.

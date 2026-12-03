@@ -42,6 +42,13 @@ tables were retained through V15 after their Java import/order repositories were
 removed. The unapplied V16 migration now retires empty unused Coin/order/chat
 tables; see the [23-table review](project-understanding/DATA_MODEL.md#table-retirement-review--2-december-2026). Module boundaries are summarized in [Architecture](../ARCHITECTURE.md).
 
+As of 2 December, `trade-repository` also provides an on-demand
+[Upstox historical candle service](project-understanding/COMPONENTS.md#upstox-historical-candle-service--2-december-2026),
+using the requested SDK 1.30 dependency in `trade-model` and returning
+the SDK response directly; no custom candle domain model remains.
+It defaults to SENSEX daily candles for yesterday through today in Asia/Kolkata;
+credentials are external and no automatic fetch or persistence is added.
+
 ## Reading map
 
 | Topic | Canonical reference |

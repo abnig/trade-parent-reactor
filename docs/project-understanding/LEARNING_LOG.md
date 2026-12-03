@@ -430,3 +430,70 @@ Flyway history or authorize bypassing pending migrations.
 **T:** Verified the script's DO block matches V16 byte-for-byte and
 `git diff --check` passed. V16's three PostgreSQL tests passed in the preceding
 task; the standalone wrapper was not executed against a database. No live changes.
+
+## 2026-12-02 — Upstox historical candle SDK service
+
+Reviewed `9806c6257492e2f401b8ac203b0b7877ca7a58f0` on `feature/batch-testing`.
+Preserved the pre-existing uncommitted change to `PostgresTestDatabase.java`.
+The user requested SDK 1.30 in `trade-model`, a new response object there, and
+a Spring service in `trade-repository` for configurable SENSEX/day/1 requests.
+
+**C:** [Service and configuration](COMPONENTS.md#upstox-historical-candle-service--2-december-2026)
+use today's and yesterday's Asia/Kolkata calendar dates, raw instrument keys
+encoded once by the SDK, a dedicated OAuth client and external credentials.
+The typed response preserves offset timestamps and decimal/integer precision.
+SDK bytecode and HTTP-interceptor tests showed V3 uses no auth scheme and Accept
+`*/*`; explicit JSON/Bearer headers correct the supplied sample's missing headers.
+All new Java declarations use explicit types. No new endpoint, persistence or job.
+
+**T:** SDK resolution/model compilation passed after approval to write Maven's
+cache outside the sandbox. Initial tests caught the Accept and Authorization
+differences; both were fixed. The all-module
+`mvn -o verify -Pdev -Dtest=UpstoxHistoricalCandleServiceTest,RestWorkspaceStartupTest -Dsurefire.failIfNoSpecifiedTests=false`
+passed 19 selected tests (18 service, 1 REST scan). The service tests use the real
+SDK and intercepted responses, with no sockets or live calls. Covered request path
+and headers, alternate settings, date boundaries, all candle fields, high numeric
+precision, empty/malformed data, missing credentials and sanitized HTTP failures.
+`git diff --check` passed; no `var` was added.
+
+**R:** After the user supplied credentials and authorized their use, a separate
+read-only live call through the new service succeeded. Credentials were held only
+in the child process environment, not saved to source/configuration/log files.
+
+**U:** Full regression/PostgreSQL tests were not run; the unrelated existing test
+helper edit was left intact. No database update, service restart, commit or push.
+
+### Follow-up — local Upstox properties
+
+The user explicitly requested storing the supplied token in the repository module's
+main resources folder. Created local `trade-repository/src/main/resources/upstox.properties`
+with owner-only permissions and added its exact path to `.gitignore` before writing
+credentials. The service now uses optional `@PropertySource` to load it. The file
+also holds instrument/unit/interval settings. Token values remain absent from
+tracked source, documentation and test fixtures. Built artifacts include this local
+resource and therefore contain credentials; no artifacts were published.
+
+**T/R:** Repeated the selected-test reactor verification after adding property loading:
+19 tests passed and every module built. A separate Spring-context smoke check
+confirmed the local property source contains a token and the service initializes,
+without printing credentials or calling the API again. `git check-ignore` confirmed
+exclusion and `git diff --check` passed. The unrelated test-helper edit is preserved.
+
+### Follow-up — use SDK domain types directly
+
+At `9806c6257492e2f401b8ac203b0b7877ca7a58f0` plus the existing uncommitted work,
+the user explicitly superseded the custom response model: use the Upstox SDK
+classes and supplied `HistoryV3Api.getHistoricalCandleData1` pattern.
+`UpstoxHistoricalCandleService.fetchHistoricalCandles` now returns the exact SDK
+`GetHistoricalCandleResponse`, exposing SDK `HistoricalCandleData` and candle
+arrays directly. Deleted the custom `HistoricalCandleResponse` source and mapper.
+Token/property loading, explicit types, dedicated OAuth client, date calculation,
+precision configuration and the verified Accept/Bearer headers remain.
+
+**T:** All reactor modules passed `mvn -o clean verify -Pdev
+-Dtest=UpstoxHistoricalCandleServiceTest,RestWorkspaceStartupTest
+-Dsurefire.failIfNoSpecifiedTests=false`: 13 selected tests (12 service, 1 REST
+scan), zero failures/errors/skips. The clean build removes stale custom-model
+bytecode. Tests verify SDK response identity and original candle shape instead of
+custom domain validation. `git diff --check` passed. No new live API call or full
+regression run; existing unrelated test-helper changes remain untouched.

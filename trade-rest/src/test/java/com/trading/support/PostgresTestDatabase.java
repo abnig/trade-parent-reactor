@@ -22,19 +22,20 @@ public final class PostgresTestDatabase {
     private static synchronized PostgreSQLContainer container(String database) {
         if (!DATABASES.contains(database)) throw new IllegalArgumentException("Unknown test database");
         return CONTAINERS.computeIfAbsent(database, name -> {
-            var postgres = new PostgreSQLContainer("postgres:16-alpine").withDatabaseName(name);
+            // The cache owns this container for the test JVM; Testcontainers handles cleanup.
+            PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16-alpine").withDatabaseName(name);
             postgres.start();
             return postgres;
         });
     }
 
     public static DriverManagerDataSource dataSource(String database) {
-        var postgres = container(database);
+        PostgreSQLContainer postgres = container(database);
         return new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     }
 
     public static void configure(DynamicPropertyRegistry registry, String database) {
-        var postgres = container(database);
+        PostgreSQLContainer postgres = container(database);
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
