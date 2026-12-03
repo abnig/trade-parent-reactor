@@ -47,7 +47,12 @@ As of 2 December, `trade-repository` also provides an on-demand
 using the requested SDK 1.30 dependency in `trade-model` and returning
 the SDK response directly; no custom candle domain model remains.
 It defaults to SENSEX daily candles for yesterday through today in Asia/Kolkata;
-credentials are external and no automatic fetch or persistence is added.
+credentials are external and no automatic fetch is scheduled. As of 3 December,
+each successful fetch saves shared candles through JDBC before returning the SDK
+response. [V17 candle storage](project-understanding/DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026)
+has no user/account relationship; instrument, unit, interval and timestamp identify
+each row. Repeated fetches refresh those rows atomically. V17 has not been applied
+to an application database by this task.
 
 ## Reading map
 

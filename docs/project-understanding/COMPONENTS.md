@@ -133,8 +133,9 @@ The user explicitly requested SDK domain types instead of a custom model;
 the custom `HistoricalCandleResponse` and its mapping code have been removed.
 SDK timestamps remain strings and candle arrays retain their original shape.
 The dedicated SDK Gson instance still parses Object numbers as BigDecimal to
-preserve decimal and large integer precision. No custom candle validation or
-immutable-domain conversion is applied.
+preserve decimal and large integer precision. The 2 December fetch-only version
+applied no custom candle validation or immutable-domain conversion; persistence
+validation added on 3 December is described below.
 
 Usage from an injected service:
 
@@ -143,7 +144,7 @@ GetHistoricalCandleResponse response = upstoxHistoricalCandleService.fetchHistor
 List<List<Object>> candles = response.getData().getCandles();
 ```
 
-The service performs no scheduling or persistence and adds no REST/MCP endpoint.
+The service performs no scheduling and adds no REST/MCP endpoint.
 Yesterday is the preceding calendar day, not a trading-calendar lookup; no candle
 is invented for a date the provider omits. Official contract:
 [Upstox V3 historical candles](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/).
@@ -155,3 +156,31 @@ India date boundaries, precision, empty data, direct SDK response identity and e
 **R:** A user-authorized live call succeeded on 2 December using an ephemeral
 process token. No API response file or market records were stored. The subsequent
 user request to retain the token in a local properties file is documented above.
+
+### Shared candle persistence — 3 December 2026
+
+At `0ee617cf7f9ae588442fac409c251c0fdb4ef1cf` plus this task's changes, the user
+requested saving fetched candles as global data available to all users, without
+any user or account association. This supersedes the fetch-only behavior above.
+
+`UpstoxHistoricalCandleService.fetchHistoricalCandles` now requires a successful,
+complete SDK response and passes its original candle arrays plus the configured
+instrument/unit/interval to
+[UpstoxHistoricalCandleRepository.saveCandles](../../trade-repository/src/main/java/com/trading/repository/market/UpstoxHistoricalCandleRepository.java).
+It returns the same SDK response only after persistence succeeds. HTTP/SDK failures
+do not write; persistence failures propagate rather than reporting a successful fetch.
+
+[JdbcUpstoxHistoricalCandleRepository](../../trade-repository/src/main/java/com/trading/repository/market/JdbcUpstoxHistoricalCandleRepository.java)
+validates seven fields per candle, parses the timestamp as `OffsetDateTime`, maps
+OHLC to exact `BigDecimal`, and requires nonnegative integral volume/open interest
+within `BIGINT` range. Invalid rows fail with a sanitized index-only message.
+It uses bound JDBC parameters and PostgreSQL `ON CONFLICT DO UPDATE`; all rows
+in a response share one Spring transaction. The HTTP call completes before this
+transaction begins. Empty lists do not delete previously saved candles.
+
+[V17](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql)
+creates `upstox_historical_candle` with a composite instrument/unit/interval/time
+primary key and no foreign keys to users or accounts. Latest successful fetches
+refresh OHLC/counts and `updated_at`. No new domain response model, dependency,
+controller or scheduled job was added. The migration must be deployed before
+saving nonempty responses; see [schema and date semantics](DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026).

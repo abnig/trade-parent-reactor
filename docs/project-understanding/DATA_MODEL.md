@@ -1,10 +1,50 @@
 # Data model and schema evidence
 
 Source baseline: `719606a`, reconciled 16 November 2026. The historical intended schema is
-**V1–V15**; V16 retirement is described in the dated review below; running databases were not inspected in this task. The retained catalog
+**V1–V15**; V16 retirement and V17 shared candles are described below; running databases were not inspected in this task. The retained catalog
 snapshot below is dated **7 October 2026** and covers V1–V13-era structures.
 [Migration guidance](../../trade-repository/src/main/resources/db/migration/README.md)
 owns deployment procedure; [Contracts](CONTRACTS_AND_UI.md) owns request/response shapes.
+
+## Shared Upstox historical candles — 3 December 2026
+
+**C:** At `0ee617cf7f9ae588442fac409c251c0fdb4ef1cf` plus this task's changes,
+[V17](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql)
+adds `upstox_historical_candle`. The user explicitly chose global market data shared
+by all users: no owner, user, broker account or portfolio foreign key is present.
+
+| Column | PostgreSQL type | Source |
+|---|---|---|
+| `instrument_key` | `TEXT` | Service request configuration, e.g. `BSE_INDEX\|SENSEX` |
+| `candle_unit` | `TEXT` | Request `minutes`, `hours`, `days`, `weeks` or `months` |
+| `candle_interval` | `INTEGER` | Request interval; same supported ranges as the service |
+| `candle_time` | `TIMESTAMPTZ` | Array element 0, candle start timestamp |
+| `open_price` | `NUMERIC` | Array element 1 |
+| `high_price` | `NUMERIC` | Array element 2 |
+| `low_price` | `NUMERIC` | Array element 3 |
+| `close_price` | `NUMERIC` | Array element 4 |
+| `volume` | `BIGINT` | Array element 5, nonnegative integer |
+| `open_interest` | `BIGINT` | Array element 6, nonnegative integer |
+| `updated_at` | `TIMESTAMPTZ` | Database transaction time of the latest insert/refresh |
+
+All columns are required. The primary key is
+`(instrument_key, candle_unit, candle_interval, candle_time)`, supporting per-series
+time-range queries and preventing duplicate rows across users/repeated fetches.
+Unrestricted `NUMERIC` avoids imposing a price scale that rounds SDK decimals.
+`TIMESTAMPTZ` preserves the instant, not the original textual UTC offset. For an
+Indian trading date, use `(candle_time AT TIME ZONE 'Asia/Kolkata')::date`; the
+sample's midnight `+05:30` must not be interpreted as the previous UTC calendar day.
+Intraday candles retain distinct times on the same date.
+
+The [JDBC writer](../../trade-repository/src/main/java/com/trading/repository/market/JdbcUpstoxHistoricalCandleRepository.java)
+upserts complete responses atomically. Only successful SDK responses are saved;
+the response-level `status` and `data` wrappers are not repeated in each row.
+Failures roll back inserts and refreshes. Empty responses preserve prior history.
+Array semantics follow the [Upstox V3 contract](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/).
+
+**U:** V17 is prepared in source; this task does not establish the live application
+schema/Flyway version or apply it there. Flyway remains disabled in application
+configuration. Reconcile migration history before deployment; V1–V16 are unchanged.
 
 ## Table retirement review — 2 December 2026
 
@@ -116,6 +156,8 @@ Portfolio FKs use default NO ACTION deletion/update behavior: a broker with fund
 | [V13__relax_mutual_fund_isin_length.sql](../../trade-repository/src/main/resources/db/migration/V13__relax_mutual_fund_isin_length.sql) | ISIN becomes optional TEXT, exact-length check removed | N/A/long values legal; no cleanup/normalization of existing source strings |
 | [V14](../../trade-repository/src/main/resources/db/migration/V14__coin_order_history_import.sql) | Coin import/file/row/period/identity tables; `btree_gist` | Historical importer schema; no current import repository |
 | [V15](../../trade-repository/src/main/resources/db/migration/V15__remove_coin_row_and_period_tracking.sql) | Preserve identity snapshots/file counters; remove three row/period tables | Rejects noncontiguous legacy progress; does not drop orders or the two retained Coin tables |
+| [V16](../../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql) | Guarded retirement of empty unused Coin/order/chat tables | Rejects nonempty tables or external dependencies; see the dated review above |
+| [V17](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql) | Shared `upstox_historical_candle` table | No user/account dependency; exact prices, offset-aware timestamps and unique instrument/interval/time |
 
 Migration execution evidence is dated in [Verification](VERIFICATION.md). Current tests cover selected migration paths; they do not establish a complete V1–V15 installation. Applied migrations remain immutable.
 

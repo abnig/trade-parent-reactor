@@ -6,6 +6,44 @@ Results below are dated execution records, not assertions about a running deploy
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
 
+## Shared Upstox candle persistence — 3 December 2026
+
+At `0ee617cf7f9ae588442fac409c251c0fdb4ef1cf` on `feature/batch-testing`,
+preserved the uncommitted learning-log entry from the REST build repair.
+The user requested a shared table and persistence on each fetch, explicitly
+without user/account ownership. Findings include this task's uncommitted changes.
+
+- **C:** [V17](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql)
+  creates shared `upstox_historical_candle`; the
+  [service](../../trade-repository/src/main/java/com/trading/repository/market/UpstoxHistoricalCandleService.java)
+  saves valid successful SDK responses through the
+  [transactional JDBC repository](../../trade-repository/src/main/java/com/trading/repository/market/JdbcUpstoxHistoricalCandleRepository.java)
+  before returning the same SDK object. Composite-key upserts refresh existing
+  candles and preserve independent instruments/units/intervals/times.
+- **T:** `mvn -o verify -Pdev -pl trade-rest -am -Dtest=UpstoxHistoricalCandleServiceTest,PostgresUpstoxHistoricalCandleTest,RestWorkspaceStartupTest -Dsurefire.failIfNoSpecifiedTests=false`
+  passed **34 tests** (19 service, 14 PostgreSQL, 1 REST scan), zero failures/errors/skips.
+  Log: `/tmp/upstox-candle-persistence-focused.log`. The initial test compilation
+  identified that SDK `HistoricalCandleData` exposes no candle setter; the identity
+  fixture now uses the actual SDK JSON decoder.
+- **T:** [PostgresUpstoxHistoricalCandleTest](../../trade-rest/src/test/java/com/trading/repository/market/PostgresUpstoxHistoricalCandleTest.java)
+  uses the real SDK decoder, service and Spring transaction proxy on disposable
+  PostgreSQL. It verifies all supplied array fields, India trading dates, exact
+  decimals/large counts, intraday timestamps, repeated-fetch refresh, independent
+  series, rejection of seven malformed-row variants, rollback of inserts/updates
+  after a later database constraint failure, retry, and empty-history preservation.
+  V17 validates and reruns as a no-op in a schema without user/account tables.
+- **T:** Full `mvn -o clean verify -Pdev` passed all **nine reactor projects** and
+  **344 tests** (19 repository, 60 batch core, 4 CLI, 261 REST), with zero
+  failures/errors/skips and no JaCoCo class mismatches. Log:
+  `/tmp/upstox-candle-persistence-full.log`. `git diff --check` passed; no Java
+  `var` declarations were introduced.
+
+The migration fixture explicitly baselines an empty test schema at V16 to isolate
+V17; it does not prove a full fresh V1–V17 installation or inspect deployed history.
+Tests intercept HTTP in-process; no live Upstox request, application migration or
+service restart was performed. Application Flyway remains disabled, and V17 must
+be deployed before invoking nonempty candle persistence. No commit or push.
+
 ## REST PostgreSQL test-container lifetime repair — 3 December 2026
 
 At `9806c6257492e2f401b8ac203b0b7877ca7a58f0` on `feature/batch-testing`,
