@@ -6,7 +6,7 @@ import java.util.Set;
 import java.time.LocalDate;
 import java.time.DateTimeException;
 import com.trading.model.MutualFund;
-import com.trading.model.MutualFundValue;
+import com.trading.model.result.MutualFundValueHistory;
 import com.trading.repository.AnalyticsRepository;
 import com.trading.security.AccountPrincipal;
 import jakarta.validation.constraints.Positive;
@@ -29,7 +29,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/funds/{fundId}/values")
-    public List<MutualFundValue> values(@AuthenticationPrincipal AccountPrincipal user,
+    public List<MutualFundValueHistory> values(@AuthenticationPrincipal AccountPrincipal user,
             @PathVariable @Positive(message = "Mutual fund ID must be positive") long fundId) {
         return repository.findValueHistory(user.getId(), fundId);
     }

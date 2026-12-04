@@ -765,3 +765,52 @@ Shell syntax/help and `git diff --check` passed.
 **U:** V20 is prepared and tested, not applied to an application database. Stop
 old writers and apply V20 before deploying the new code; startup Flyway remains
 disabled. No live API call, application backfill, restart, commit or push.
+
+## 2026-12-04 — Fund value history compared with a selectable benchmark
+
+Investigated clean `c80ea0bf43e634bf464df188f3a856f2b13ec319` on
+`feature/batch-testing`; this feature's changes are uncommitted.
+
+**User decision / C:** After reviewing the proposed approach, the user approved
+SENSEX/NIFTY50 plus Open/High/Low/Close selectors, default SENSEX Close indexed to
+100, and an Actual values option. The baseline is the first shared positive
+fund/selected-price observation within the current date range. This compares
+relative total value, including deposits/withdrawals, not investment performance.
+Actual mode keeps fund/net investment in rupees and the benchmark on a separate
+points axis. Missing candles remain gaps; no common base has an explicit empty
+comparison state. See [contract and source links](CONTRACTS_AND_UI.md#value-history-benchmark-comparison--4-december-2026).
+
+**C:** Existing analytics history now returns optional saved OHLC objects using
+the two existing candle references. LEFT JOINs preserve valuation rows and the
+explicit owner filter; instrument/unit/interval and India-local date checks prevent
+wrong-date comparisons. Existing valuation JSON fields are retained. No new
+schema, dependencies, fetching, or persistence behavior. Existing React/SVG
+rendering is extracted into `ValueHistoryChart`; normalization and path geometry
+are in `benchmarkHistory.js`.
+
+**Verification:** Java application/test compilation, frontend production build,
+and UI test-bundle compilation passed. Added API and UI test sources were **not
+executed**, honoring the user's request to run tests themselves. No browser/live
+service/database verification or deployment action. See [commands and scope](VERIFICATION.md#value-history-benchmark-chart--4-december-2026).
+
+## 2026-12-04 — Show cumulative investment in Indexed to 100
+
+Same baseline `c80ea0bf43e634bf464df188f3a856f2b13ec319` on
+`feature/batch-testing`, preserving the preceding uncommitted chart/API work.
+The user requested investment in the indexed view too.
+
+**C:** [benchmarkChart](../../trade-ui/src/components/benchmarkHistory.js) now
+scales cumulative BUY−ABS(SELL) investment to 100 using its positive balance on
+the existing fund/benchmark baseline date, retaining purchases/sales before the
+selected range. It plots a step line including transaction-only dates after the
+baseline and includes investment in the shared axis extent. Range/benchmark/price
+changes rebase all displayed series on the same date. Missing/zero/negative
+starting investment gets an explanation; the fund/benchmark remain visible and
+Actual values retains raw investment. Later zero/negative investment is supported
+with a positive base. [ValueHistoryChart](../../trade-ui/src/components/ValueHistoryChart.jsx)
+now exposes the investment legend and original/indexed tooltips in both modes.
+
+**Verification:** Production UI build, UI test-bundle compilation and diff check
+passed. Added/updated tests were not executed, honoring the user's preference.
+No backend/schema/API changes, live-browser checks, commit or push in this
+follow-up. [Contract](CONTRACTS_AND_UI.md#value-history-benchmark-comparison--4-december-2026).

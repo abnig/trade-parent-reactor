@@ -2,7 +2,8 @@ package com.trading.repository.impl;
 
 import java.util.List;
 import com.trading.model.MutualFund;
-import com.trading.model.MutualFundValue;
+import com.trading.model.result.MutualFundValueHistory;
+import com.trading.model.result.MutualFundValueHistory.BenchmarkPrices;
 import com.trading.repository.AnalyticsRepository;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,7 +13,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -37,15 +43,43 @@ public class JdbcAnalyticsRepository implements AnalyticsRepository {
     }
 
     @Override
-    public List<MutualFundValue> findValueHistory(long ownerId, long mutualFundId) {
+    public List<MutualFundValueHistory> findValueHistory(long ownerId, long mutualFundId) {
         return jdbc.query("""
-                SELECT v.val_id, v.mutual_fund_id, v.total_value, v.value_as_of_date
+                SELECT v.val_id, v.mutual_fund_id, v.total_value, v.value_as_of_date,
+                       v.sensex_candle_id, v.nifty50_candle_id,
+                       s.candle_time AS sensex_time, s.open_price AS sensex_open,
+                       s.high_price AS sensex_high, s.low_price AS sensex_low, s.close_price AS sensex_close,
+                       n.candle_time AS nifty50_time, n.open_price AS nifty50_open,
+                       n.high_price AS nifty50_high, n.low_price AS nifty50_low, n.close_price AS nifty50_close
                 FROM mutual_fund_value v
                 JOIN mutual_fund f ON f.mutual_fund_id = v.mutual_fund_id
                 JOIN mutual_fund_broker_account b ON b.broker_account_id = f.broker_account_id
+                LEFT JOIN upstox_historical_candle s ON s.candle_id = v.sensex_candle_id
+                    AND s.instrument_key = 'BSE_INDEX|SENSEX' AND s.candle_unit = 'days' AND s.candle_interval = 1
+                LEFT JOIN upstox_historical_candle n ON n.candle_id = v.nifty50_candle_id
+                    AND n.instrument_key = 'NSE_INDEX|Nifty 50' AND n.candle_unit = 'days' AND n.candle_interval = 1
                 WHERE b.owner_user_id = ? AND v.mutual_fund_id = ?
                 ORDER BY v.value_as_of_date, v.val_id
-                """, BeanPropertyRowMapper.newInstance(MutualFundValue.class), ownerId, mutualFundId);
+                """, (rs, rowNumber) -> {
+                    LocalDateTime valueDate = rs.getObject("value_as_of_date", LocalDateTime.class);
+                    LocalDate marketDate = valueDate == null ? null : valueDate.toLocalDate();
+                    return new MutualFundValueHistory(rs.getLong("val_id"), rs.getLong("mutual_fund_id"),
+                            rs.getBigDecimal("total_value"), valueDate,
+                            rs.getObject("sensex_candle_id", Long.class), rs.getObject("nifty50_candle_id", Long.class),
+                            benchmarkPrices(rs, "sensex", marketDate), benchmarkPrices(rs, "nifty50", marketDate));
+                }, ownerId, mutualFundId);
+    }
+
+    private static BenchmarkPrices benchmarkPrices(ResultSet rs, String prefix, LocalDate valueDate)
+            throws SQLException {
+        OffsetDateTime candleTime = rs.getObject(prefix + "_time", OffsetDateTime.class);
+        if (candleTime == null || valueDate == null) return null;
+        LocalDate candleDate = candleTime.atZoneSameInstant(ZoneId.of("Asia/Kolkata")).toLocalDate();
+        // A stale/wrong-date reference must not silently become a different trading day's comparison.
+        if (!candleDate.equals(valueDate)) return null;
+        return new BenchmarkPrices(candleDate, rs.getBigDecimal(prefix + "_open"),
+                rs.getBigDecimal(prefix + "_high"), rs.getBigDecimal(prefix + "_low"),
+                rs.getBigDecimal(prefix + "_close"));
     }
 
     @Override

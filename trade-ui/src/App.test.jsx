@@ -7,6 +7,7 @@ import { spacedDateTicks } from './components/chartTicks'
 import './components/AnalyticsDetails.test'
 import './components/PortfolioAnalytics.test'
 import './components/AdvancedReturns.test'
+import './components/ValueHistoryChart.test'
 import './components/MutualFunds.test'
 import './components/TransactionMetadata.test'
 

@@ -50,6 +50,15 @@ class SessionAndOwnershipTest {
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("""
+                CREATE TABLE upstox_historical_candle (
+                    candle_id BIGINT PRIMARY KEY, instrument_key TEXT NOT NULL,
+                    candle_unit TEXT NOT NULL, candle_interval INTEGER NOT NULL,
+                    candle_time TIMESTAMP WITH TIME ZONE NOT NULL,
+                    open_price NUMERIC NOT NULL, high_price NUMERIC NOT NULL,
+                    low_price NUMERIC NOT NULL, close_price NUMERIC NOT NULL
+                )
+                """);
         String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
         for (String username : new String[]{"alice", "bob", "disabled"}) {
             jdbc.update("INSERT INTO users(username,email,password,enabled) VALUES(?,?,?,?)", username, username + "@example.com", hash, !username.equals("disabled"));
@@ -287,6 +296,77 @@ class SessionAndOwnershipTest {
         jdbc.update("DELETE FROM mutual_fund_value WHERE mutual_fund_id=1");
         mvc.perform(get("/api/analytics/funds/1/values").session(session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test void analyticsReturnsBothSavedBenchmarkPricesWithoutLosingUnlinkedValuations() throws Exception {
+        // The UTC timestamp is the preceding date; candles must use the India-local date.
+        jdbc.update("""
+                INSERT INTO upstox_historical_candle VALUES
+                    (101, 'BSE_INDEX|SENSEX', 'days', 1, '2026-01-01T18:30:00Z', 80000, 81000, 79000, 80500),
+                    (102, 'NSE_INDEX|Nifty 50', 'days', 1, '2026-01-02T00:00:00+05:30', 24000, 24300, 23800, 24200)
+                """);
+        jdbc.update("""
+                UPDATE mutual_fund_value SET value_as_of_date = '2026-01-02T00:00:00',
+                    sensex_candle_id = 101, nifty50_candle_id = 102 WHERE mutual_fund_id = 1
+                """);
+        jdbc.update("""
+                INSERT INTO mutual_fund_value(mutual_fund_id, total_value, value_as_of_date, sensex_candle_id)
+                VALUES (1, 20, '2026-01-02T12:00:00', 101), (1, 25, '2026-01-03T00:00:00', NULL)
+                """);
+        mvc.perform(get("/api/analytics/funds/1/values").session(login("alice")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].valId").value(1))
+                .andExpect(jsonPath("$[0].mutualFundId").value(1))
+                .andExpect(jsonPath("$[0].totalValue").value(15))
+                .andExpect(jsonPath("$[0].valueAsOfDate").value("2026-01-02T00:00:00"))
+                .andExpect(jsonPath("$[0].sensexCandleId").value(101))
+                .andExpect(jsonPath("$[0].nifty50CandleId").value(102))
+                .andExpect(jsonPath("$[0].sensex.date").value("2026-01-02"))
+                .andExpect(jsonPath("$[0].sensex.open").value(80000))
+                .andExpect(jsonPath("$[0].sensex.high").value(81000))
+                .andExpect(jsonPath("$[0].sensex.low").value(79000))
+                .andExpect(jsonPath("$[0].sensex.close").value(80500))
+                .andExpect(jsonPath("$[0].nifty50.date").value("2026-01-02"))
+                .andExpect(jsonPath("$[0].nifty50.open").value(24000))
+                .andExpect(jsonPath("$[0].nifty50.high").value(24300))
+                .andExpect(jsonPath("$[0].nifty50.low").value(23800))
+                .andExpect(jsonPath("$[0].nifty50.close").value(24200))
+                .andExpect(jsonPath("$[1].sensex.close").value(80500))
+                .andExpect(jsonPath("$[1].nifty50").doesNotExist())
+                .andExpect(jsonPath("$[2].totalValue").value(25))
+                .andExpect(jsonPath("$[2].sensex").doesNotExist())
+                .andExpect(jsonPath("$[2].nifty50").doesNotExist());
+        // Shared candle data never grants access to another owner's valuations.
+        mvc.perform(get("/api/analytics/funds/1/values").session(login("bob")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test void analyticsDoesNotSubstituteWrongDateInstrumentOrIntervalCandles() throws Exception {
+        jdbc.update("""
+                INSERT INTO upstox_historical_candle VALUES
+                    (101, 'BSE_INDEX|SENSEX', 'days', 1, '2026-01-01T00:00:00+05:30', 80, 81, 79, 80),
+                    (102, 'NSE_INDEX|Nifty 50', 'days', 1, '2026-01-02T00:00:00+05:30', 24, 25, 23, 24),
+                    (103, 'BSE_INDEX|SENSEX', 'minutes', 1, '2026-01-02T09:15:00+05:30', 80, 81, 79, 80),
+                    (104, 'NSE_INDEX|Nifty 50', 'weeks', 1, '2026-01-02T00:00:00+05:30', 24, 25, 23, 24)
+                """);
+        jdbc.update("DELETE FROM mutual_fund_value WHERE mutual_fund_id = 1");
+        jdbc.update("""
+                INSERT INTO mutual_fund_value(mutual_fund_id, total_value, value_as_of_date, sensex_candle_id, nifty50_candle_id)
+                VALUES (1, 10, '2026-01-02T00:00:00', 101, NULL),
+                       (1, 20, '2026-01-02T00:00:00', 102, 101),
+                       (1, 30, '2026-01-02T00:00:00', 103, 104)
+                """);
+        mvc.perform(get("/api/analytics/funds/1/values").session(login("alice")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].totalValue").value(10))
+                .andExpect(jsonPath("$[1].totalValue").value(20))
+                .andExpect(jsonPath("$[2].totalValue").value(30))
+                .andExpect(jsonPath("$[0].sensex").doesNotExist())
+                .andExpect(jsonPath("$[0].nifty50").doesNotExist())
+                .andExpect(jsonPath("$[1].sensex").doesNotExist())
+                .andExpect(jsonPath("$[1].nifty50").doesNotExist())
+                .andExpect(jsonPath("$[2].sensex").doesNotExist())
+                .andExpect(jsonPath("$[2].nifty50").doesNotExist());
     }
 
     @Test void registrationRemainsPublicButDoesNotLogUserIn() throws Exception {

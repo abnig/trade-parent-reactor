@@ -661,3 +661,44 @@ The corrected tests pass both targeted and full runs. Logs:
 `git diff --check`, shell syntax and launcher help pass. Synthetic provider data
 and disposable PostgreSQL only; no application migration/backfill, live Upstox
 request, restart, commit or push. A full V1–V20 installation remains unverified.
+
+## Value-history benchmark chart — 4 December 2026
+
+Baseline `c80ea0bf43e634bf464df188f3a856f2b13ec319` on `feature/batch-testing`
+plus the uncommitted chart/API/test/documentation changes. The user asked to run
+tests themselves, so **no tests were executed** for this task.
+
+Executed successfully:
+
+- `mvn -o -Pdev -pl trade-rest -am test-compile -DskipTests`: application and test
+  compilation across six selected reactor projects. Log: `/tmp/benchmark-test-compile.log`.
+- `npm --prefix trade-ui run build`: production Vite build. Log: `/tmp/benchmark-ui-build.log`.
+- Vite SSR compilation of `src/App.test.jsx` using the UI test runner's build
+  options, including the new chart tests; generated bundle was not executed.
+- `git diff --check`.
+
+Added test sources cover shared baselines/range changes, both benchmarks and all
+OHLC selections, invalid/missing prices and broken line segments, zero/flat/single
+observations, actual-mode independent axes, investment carry-in, selectors,
+tooltips and unavailable states. The H2/PG shared ownership suite now covers both
+OHLC objects, nullable independent links, retained valuations, ISO fields,
+India-local midnight, wrong date/instrument/interval, and foreign-owner isolation.
+These are intended checks, not reported passes. Run the UI tests with
+`npm --prefix trade-ui test`, and backend tests with
+`mvn -o -Pdev -pl trade-rest -am test`.
+
+No live browser/API/database verification, migration, market-data fetch,
+backfill, service restart, commit or push was performed.
+
+### Follow-up: indexed cumulative investment
+
+On 4 December, with the same baseline and preceding feature edits uncommitted,
+the user requested the investment line in Indexed to 100 as well.
+`npm --prefix trade-ui run build` passed (log
+`/tmp/indexed-investment-ui-build.log`), the complete UI test bundle compiled,
+and `git diff --check` passed. No tests were executed, per the user's request.
+Updated test sources cover indexed investment including prior purchases,
+transaction-only dates, same-date rebasing after range/benchmark/price changes,
+zero/negative balances, unavailable starting amounts, axis extent and tooltips.
+This follow-up changes only frontend behavior and documentation; no new backend
+verification or live-browser check was performed.

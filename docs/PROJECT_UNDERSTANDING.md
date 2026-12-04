@@ -65,6 +65,17 @@ the other link. V20 is required before running the updated application. Existing
 with the [historical candle backfill script](CANDLE_BACKFILL_RUNBOOK.md); it has not
 been run against an application database.
 
+As of 4 December, the individual-fund value-history chart also compares linked
+SENSEX or NIFTY50 Open/High/Low/Close prices. It defaults to SENSEX Close, indexed
+to 100 at the first shared positive observation in the selected range. Indexed
+mode also plots cumulative net investment against its own positive balance on
+that same starting date. Actual values use separate rupee/benchmark-point axes
+and retain net investment.
+This is relative total-value change, not cash-flow-adjusted performance; missing
+candles remain gaps. See the [history contract](project-understanding/CONTRACTS_AND_UI.md#value-history-benchmark-comparison--4-december-2026).
+Source and test compilation passed; feature tests have not been executed at the
+user's request. No database/schema change is introduced by the chart.
+
 ## Reading map
 
 | Topic | Canonical reference |
@@ -106,7 +117,7 @@ checks and their limits are recorded in [Verification](project-understanding/VER
 | UI | No recovery-enrollment screen, broker selector limited to first 100, latest-value overview uses one request per fund; no browser automation |
 | Portfolio | No duplicate-submission protection, optimistic locking or common CRUD transaction; status text never excludes transactions from totals |
 | Security | Externalize fallback credentials; no admin/audit workflow or login throttling; production TLS/cookie/email-origin settings need deployment review |
-| Analytics | Recorded snapshots only; unsupported return metrics are unavailable, not inferred; no benchmark or synchronized portfolio advanced-return history |
+| Analytics | Benchmark comparisons use saved candles at recorded valuation dates only; no cash-flow-adjusted benchmark comparison or synchronized portfolio advanced-return history; unsupported return metrics remain unavailable |
 
 Before changing schema, check [migration guidance](../trade-repository/src/main/resources/db/migration/README.md).
 For REST changes, inspect controllers, DTOs, owned repositories, API helpers and
