@@ -40,6 +40,8 @@ import com.trading.validation.MutualFundReferenceValidator;
 @WebMvcTest(MutualFundTxnController.class)
 @Import(GlobalExceptionHandler.class)
 class MutualFundTxnControllerTest {
+    @MockitoBean
+    private com.trading.repository.market.MutualFundCandleService candles;
 
     @Test void metadataRoundTripsThroughCreateUpdateAndAllReadEndpoints() throws Exception {
         var timestamp = LocalDateTime.of(2026, 1, 15, 0, 0);

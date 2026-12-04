@@ -51,8 +51,15 @@ credentials are external and no automatic fetch is scheduled. As of 3 December,
 each successful fetch saves shared candles through JDBC before returning the SDK
 response. [V17 candle storage](project-understanding/DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026)
 has no user/account relationship; instrument, unit, interval and timestamp identify
-each row. Repeated fetches refresh those rows atomically. V17 has not been applied
-to an application database by this task.
+each row. V18 (4 December) adds a generated BIGINT `candle_id` primary key and preserves
+that natural key as a unique constraint. Repeated fetches refresh those rows atomically. V17 has not been applied
+to an application database by this task. V19 adds nullable `candle_id` foreign keys
+to mutual-fund transactions and valuations. Creation now fetches the configured
+benchmark's daily candle for `txnDate`/`valueAsOfDate` and stores its ID. Coin CSV
+imports use the same optional enrichment, once per distinct date per file. Missing
+candles or enrichment failures leave NULL. Existing rows can be linked explicitly
+with the [historical candle backfill script](CANDLE_BACKFILL_RUNBOOK.md); it has not
+been run against an application database.
 
 ## Reading map
 

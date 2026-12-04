@@ -1,6 +1,7 @@
 package com.trading.coin.batch.config;
 
 import javax.sql.DataSource;
+import com.trading.repository.market.MutualFundCandleService;
 
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
 import org.springframework.batch.core.configuration.annotation.EnableJdbcJobRepository;
@@ -82,10 +83,10 @@ public class CoinBatchConfiguration {
     }
 
     @Bean
-    public ClassifierCompositeItemWriter<BaseOutbound> coinOutboundWriter(MutualFundTxnRepository transactions) {
-        var writer = new ClassifierCompositeItemWriter<BaseOutbound>();
+    public ClassifierCompositeItemWriter<BaseOutbound> coinOutboundWriter(MutualFundTxnRepository transactions, MutualFundCandleService candles) {
+        ClassifierCompositeItemWriter<BaseOutbound> writer = new ClassifierCompositeItemWriter<>();
         writer.setClassifier(new CoinRecordOutboundClassifier(
-                new CoinRecordMutualFundWriter(), new CoinRecordMutualFundTxnWriter(transactions)));
+                new CoinRecordMutualFundWriter(), new CoinRecordMutualFundTxnWriter(transactions, candles)));
         return writer;
     }
 

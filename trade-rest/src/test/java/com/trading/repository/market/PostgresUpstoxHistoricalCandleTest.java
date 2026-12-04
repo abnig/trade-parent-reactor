@@ -40,7 +40,7 @@ import com.upstox.api.GetHistoricalCandleResponse;
 
 import io.swagger.client.api.HistoryV3Api;
 
-/** Real SDK decoding, service, transactional repository and V17 on disposable PostgreSQL. */
+/** Real SDK decoding, service, transactional repository and V17/V18 on disposable PostgreSQL. */
 class PostgresUpstoxHistoricalCandleTest {
     private static final String SAMPLE = """
             {"status":"success","data":{"candles":[
@@ -80,6 +80,81 @@ class PostgresUpstoxHistoricalCandleTest {
         context.registerBean(PlatformTransactionManager.class, () -> new JdbcTransactionManager(source));
         context.register(TransactionConfiguration.class, JdbcUpstoxHistoricalCandleRepository.class);
         context.refresh();
+        // Seed the previous schema to exercise identity backfill on every upgrade.
+        service().fetchHistoricalCandles();
+        migrateTo18();
+        jdbc.execute("DELETE FROM upstox_historical_candle");
+    }
+
+    private void migrateTo18() {
+        flyway = Flyway.configure().dataSource(jdbc.getDataSource()).defaultSchema(schema)
+                .locations("classpath:db/migration").target("18").load();
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT candle_id FROM upstox_historical_candle ORDER BY candle_id", Long.class))
+                .containsExactly(1L, 2L);
+        assertThat(rowCount()).isEqualTo(2);
+    }
+
+    @Test
+    void resolvesOnlyTheExactIndianMarketDateAndDailySeries() {
+        Long id = service().fetchDailyCandleId(LocalDate.of(2026, 12, 1));
+        assertThat(id).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT (candle_time AT TIME ZONE 'Asia/Kolkata')::date FROM upstox_historical_candle WHERE candle_id = ?",
+                LocalDate.class, id)).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(service().fetchDailyCandleId(LocalDate.of(2026, 11, 30))).isNull();
+        assertThat(service("NSE_INDEX|Nifty 50", "minutes", 5)
+                .fetchDailyCandleId(LocalDate.of(2026, 12, 1))).isNotEqualTo(id);
+    }
+
+    @Test
+    void optionalCandleSqlFailureDoesNotPoisonEnclosingTransaction() {
+        jdbc.execute("CREATE TABLE outer_work (value INTEGER)");
+        jdbc.execute("ALTER TABLE upstox_historical_candle ADD CONSTRAINT synthetic_failure CHECK (close_price <> 84483.08)");
+        org.springframework.transaction.support.TransactionTemplate outer =
+                new org.springframework.transaction.support.TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        MutualFundCandleService resolver = new MutualFundCandleService(service(), jdbc.getDataSource());
+        outer.executeWithoutResult(status -> {
+            jdbc.update("INSERT INTO outer_work VALUES (1)");
+            assertThat(resolver.resolveCandleId(LocalDate.of(2026, 12, 1))).isNull();
+            jdbc.update("INSERT INTO outer_work VALUES (2)");
+        });
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outer_work", Integer.class)).isEqualTo(2);
+        assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void optionalHttpFailureSavesNoCandleAndReturnsNull() {
+        responseJson.set("{\"status\":\"error\"}");
+        MutualFundCandleService resolver = new MutualFundCandleService(service(), jdbc.getDataSource());
+        assertThat(resolver.resolveCandleId(LocalDate.of(2026, 12, 1))).isNull();
+        assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void generatedCandleIdIsPrimaryKeyAndOriginalKeyRemainsUnique() {
+        service().fetchHistoricalCandles();
+        List<Long> ids = jdbc.queryForList("SELECT candle_id FROM upstox_historical_candle ORDER BY candle_id", Long.class);
+        assertThat(ids).containsExactly(3L, 4L);
+        service().fetchHistoricalCandles();
+        assertThat(jdbc.queryForList("SELECT candle_id FROM upstox_historical_candle ORDER BY candle_id", Long.class))
+                .isEqualTo(ids);
+        assertThat(jdbc.queryForList("""
+                SELECT k.column_name FROM information_schema.table_constraints t
+                JOIN information_schema.key_column_usage k
+                  ON k.constraint_schema = t.constraint_schema AND k.constraint_name = t.constraint_name
+                WHERE t.table_schema = ? AND t.table_name = 'upstox_historical_candle'
+                  AND t.constraint_type = 'PRIMARY KEY'
+                ORDER BY k.ordinal_position
+                """, String.class, schema)).containsExactly("candle_id");
+        assertThatThrownBy(() -> jdbc.execute("""
+                INSERT INTO upstox_historical_candle
+                    (instrument_key, candle_unit, candle_interval, candle_time,
+                     open_price, high_price, low_price, close_price, volume, open_interest)
+                SELECT instrument_key, candle_unit, candle_interval, candle_time,
+                       open_price, high_price, low_price, close_price, volume, open_interest
+                FROM upstox_historical_candle LIMIT 1
+                """)).isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_upstox_historical_candle_series_time");
     }
 
     @AfterEach

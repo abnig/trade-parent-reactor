@@ -40,6 +40,8 @@ import com.trading.validation.MutualFundReferenceValidator;
 })
 @Import(GlobalExceptionHandler.class)
 class PaginationControllerTest {
+    @MockitoBean
+    private com.trading.repository.market.MutualFundCandleService candles;
 
     @Autowired
     private MockMvc mockMvc;

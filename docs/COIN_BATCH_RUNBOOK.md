@@ -338,3 +338,13 @@ and [migration guidance](../trade-repository/src/main/resources/db/migration/REA
 See [dated verification](project-understanding/VERIFICATION.md) for the upload checks
 and older reactor results. Real persistence is verified; full export/lifecycle/UI
 behavior remains incomplete.
+
+## Optional market candle link — 4 December 2026
+
+Each nonfiltered transaction receives the configured benchmark's daily candle ID
+for its trade date when available. The writer caches lookups, including NULLs,
+within a single file; retries create a fresh writer and retry lookups. Upstox or
+candle persistence failures save the transaction with NULL. Candle writes commit
+independently so those failures cannot poison the whole-file financial transaction;
+shared market data can remain after a file failure. Fund/transaction failures still
+roll back the whole file. Requires V17–V19; no backfill is performed.

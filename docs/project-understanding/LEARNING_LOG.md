@@ -556,3 +556,148 @@ PostgreSQL; a fresh V1–V17 installation and deployed migration history remain
 unverified. Application Flyway stays disabled; V17 must be deployed before saving
 nonempty responses. No live API request, application database migration, service
 restart, commit or push was performed.
+
+## 2026-12-04 — Generated primary key for Upstox candles
+
+Investigated `14956c08b9d993ea32f44e75d5f8df1e642e6975` on
+`feature/batch-testing`; preserved the existing staged V16 edit.
+
+**C:** [V18](../../trade-repository/src/main/resources/db/migration/V18__upstox_historical_candle_id.sql)
+adds `id BIGINT GENERATED ALWAYS AS IDENTITY` as primary key, retaining the former
+instrument/unit/interval/time primary key as a unique constraint. V17 and the
+JDBC writer remain unchanged; ON CONFLICT still targets the natural key.
+See [schema contract](DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026).
+
+**T:** `mvn -o -pl trade-rest -am test -Dtest=PostgresUpstoxHistoricalCandleTest
+-Dsurefire.failIfNoSpecifiedTests=false` passed 15 tests, zero failures/errors/skips.
+The disposable PostgreSQL tests seed V17 before upgrading to V18, check generated
+existing IDs and subsequent IDs, primary-key metadata, uniqueness enforcement,
+stable IDs on refresh, and existing persistence/rollback behavior. The first run
+was blocked by sandbox Docker socket access; the approved external rerun passed.
+Log: `/tmp/upstox-id-tests.log`. `git diff --check` passed.
+
+**U:** No full reactor regression or application database migration was performed.
+Flyway remains disabled in application configuration. No commit or push.
+
+## 2026-12-04 — Rename candle primary key to candle_id
+
+At `14956c08b9d993ea32f44e75d5f8df1e642e6975` on `feature/batch-testing`,
+the user changed the pending V18 migration's generated primary key from `id` to
+`candle_id` and reported renaming the table column. Preserved that migration edit
+and the staged V16 change. This supersedes the column name in the preceding entry.
+
+**C:** Updated `PostgresUpstoxHistoricalCandleTest` SQL and primary-key assertions
+and the current schema/index/migration documentation to use `candle_id`.
+`JdbcUpstoxHistoricalCandleRepository` needs no change: inserts omit the generated
+column and upserts use the four-column natural unique key.
+
+**T:** Re-ran `mvn -o -pl trade-rest -am test
+-Dtest=PostgresUpstoxHistoricalCandleTest -Dsurefire.failIfNoSpecifiedTests=false`
+with Docker access: all 15 PostgreSQL tests passed, zero failures/errors/skips.
+Verified V17-to-V18 backfill, generated candle IDs, primary key, duplicate rejection
+and ID preservation on refresh. `git diff --check` passed.
+
+**U:** The user-reported application database rename was not independently
+inspected. No application database changes, commits or pushes performed.
+
+## 2026-12-04 — Nullable candle foreign keys for fund records
+
+At `14956c08b9d993ea32f44e75d5f8df1e642e6975`, the user confirmed foreign keys
+and nullable columns for both fund transaction and valuation tables. Preserved
+the pending V18 candle_id rename, preceding test/documentation changes and staged
+V16 edit.
+
+**C:** [V19](../../trade-repository/src/main/resources/db/migration/V19__mutual_fund_candle_references.sql)
+adds nullable BIGINT candle_id foreign keys and nonunique indexes to
+mutual_fund_txn and mutual_fund_value. Default NO ACTION protects referenced
+candles. Existing rows remain null; no backfill, Java/API relationship mapping or
+automatic matching is implemented. Existing repository writes omit this column.
+
+**T:** `mvn -o -pl trade-rest -am test
+-Dtest=PostgresMutualFundCandleMigrationTest,PostgresUpstoxHistoricalCandleTest
+-Dsurefire.failIfNoSpecifiedTests=false` passed all 17 tests with no failures,
+errors or skips. New tests use actual V3/V17/V18 table definitions and isolate
+V19 via a test-only baseline; verify existing/new null rows, valid shared links,
+invalid reference rejection, blocked parent deletion, unlinking and repeat
+migration. Log: `/tmp/fund-candle-tests.log`. `git diff --check` passed.
+
+**U:** Full migration-chain/regression and application database deployment were
+not performed. No commit, push or service restart.
+
+
+## 2026-12-04 — Link candles during manual and Coin creation
+
+Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975`, branch
+`feature/batch-testing`, preserving the staged V16 edit and pending V18/V19 work.
+The user approved optional NULL fallback on missing candles/Upstox failure and
+explicitly included the Coin CSV Spring Batch job.
+
+**C:** [Creation flow and transaction boundaries](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026)
+now use `MutualFundCandleService.resolveCandleId`, after ownership validation for
+manual creation, and in `CoinRecordMutualFundTxnWriter` for imports. The benchmark
+is the configured instrument (default SENSEX), always days/1, matching txnDate or
+valueAsOfDate in Asia/Kolkata. No nearest-day fallback. The SDK-returning no-argument
+fetch retains its contract. Models and both JDBC repository variants map candleId;
+HTTP DTOs remain unchanged. Owner-scoped date edits clear a stale candle link.
+
+Candle writes use JDBC transactions explicitly because REST's default manager is
+JPA while Coin's file transaction is JDBC. Optional enrichment uses REQUIRES_NEW;
+errors are caught after its rollback so the financial transaction stays usable.
+Shared candles may remain after a failed file. Financial writes retain whole-file
+rollback. The isolated per-file writer caches IDs and NULL results by date, and a
+retry starts a fresh cache. No external HTTP calls were made by the tests.
+
+**U:** No application database migration, service restart, commit or push.
+Existing rows are not backfilled. Deployment requires the V17–V19 schema. Global
+repository saves map supplied candle IDs but do not independently call Upstox;
+automatic enrichment is at the manual POST and Coin writer entry points.
+
+**T:** Final `mvn -o clean verify -Pdev` executed 353 tests: 351 passed,
+2 failures, 0 errors/skips. All candle/service, controller, owner, Coin persistence
+and batch tests passed, including exact-date requests/India timezone matching,
+manual and CSV ID stamping, null fallback, per-file date caching, independent
+candle SQL rollback, financial rollback/retry, and clearing a link after a date
+edit. Existing H2 fixtures gained the nullable columns; MVC slices gained the new
+service mock. The earlier focused run passed before the explicit JDBC manager
+adjustment; the final full run verified that adjustment.
+
+The only final failures are `PostgresUnusedTableMigrationTest`:
+`nonemptyTableAbortsWithoutDroppingAnyRetiredTable` and
+`dropsOnlyRetiredTablesAndPreservesFrameworkAndApplicationTables`. The pre-existing
+staged V16 change removes spring_ai_chat_memory from the retirement candidates;
+the old tests still require it to be checked/dropped. This unrelated staged edit
+was preserved. REST packaging and aggregate coverage were not completed because
+the reactor stopped at those failures. Log: `/tmp/candle-link-full-verify.log`.
+`git diff --check` passed.
+
+
+## 2026-12-04 — Standalone historical candle backfill
+
+Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975` plus the pending candle schema,
+creation-linking work and preserved staged V16 edit. The user requested a script
+to fetch historical candles and link existing transaction/valuation rows by date.
+
+**C:** [Launcher and runbook](../CANDLE_BACKFILL_RUNBOOK.md) use the new
+`CandleIdBackfill` administrative entry point in trade-repository, reusing the
+existing SDK service. No module/dependency changes or Boot/Batch startup. Explicit
+environment credentials select the database; all owners' NULL links are eligible.
+Default benchmark is SENSEX; the operator can set the same instrument as their app.
+Dates are deduplicated, optional bounds are inclusive, and each date's two table
+updates commit together. Existing links are preserved. A failed/missing candle
+leaves NULL and continues; link SQL failures stop after rolling back that date.
+A rerun skips completed links. Preview performs no HTTP calls or writes. Exit 2
+means unresolved dates; exit 1 is a fatal/configuration/interruption failure.
+
+**T:** `mvn -o -pl trade-rest -am test
+-Dtest=PostgresCandleIdBackfillTest,PostgresUpstoxHistoricalCandleTest
+-Dsurefire.failIfNoSpecifiedTests=false` passed 22 tests with zero failures/errors/
+skips. Synthetic SDK responses and disposable PostgreSQL verify matching, preview,
+ranges, per-date deduplication, null retention, preserved IDs, per-date atomicity
+and retry. Reactor compile/runtime-classpath resolution, shell syntax and help
+were checked. The launcher invalid-argument check exits before database access.
+Logs: `/tmp/candle-backfill-tests.log`, `/tmp/candle-backfill-launcher-test.log`.
+`git diff --check` passed. Full reactor tests were not repeated; the prior V16/test
+mismatch remains documented in the preceding entry.
+
+**U:** No application database connection/update, live API fetch, migration,
+restart, commit or push performed. No existing nonnull links are repaired.

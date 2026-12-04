@@ -91,15 +91,26 @@ public class UpstoxHistoricalCandleService {
     }
 
     public GetHistoricalCandleResponse fetchHistoricalCandles() {
+        LocalDate today = LocalDate.now(clock);
+        return fetchHistoricalCandles(unit, interval, today.minusDays(1), today);
+    }
+
+    /** Fetch the configured benchmark for the exact Indian market date, always daily. */
+    public Long fetchDailyCandleId(LocalDate date) {
+        Objects.requireNonNull(date, "Candle date is required");
+        fetchHistoricalCandles("days", 1, date, date);
+        return candleRepository.findDailyCandleId(instrumentKey, date);
+    }
+
+    private GetHistoricalCandleResponse fetchHistoricalCandles(String requestedUnit, int requestedInterval,
+            LocalDate fromDate, LocalDate toDate) {
         if (accessToken == null || accessToken.isBlank()) {
             throw new IllegalStateException("Configure upstox.access-token or UPSTOX_ACCESS_TOKEN");
         }
-        LocalDate today = LocalDate.now(clock);
-        LocalDate yesterday = today.minusDays(1);
         GetHistoricalCandleResponse response;
         try {
             response = historyApi.getHistoricalCandleData1(
-                    instrumentKey, unit, interval, today.toString(), yesterday.toString());
+                    instrumentKey, requestedUnit, requestedInterval, toDate.toString(), fromDate.toString());
         } catch (ApiException failure) {
             // SDK exception bodies/headers may contain private data; do not propagate them.
             throw new IllegalStateException("Upstox historical candle request failed (HTTP "
@@ -111,8 +122,8 @@ public class UpstoxHistoricalCandleService {
                 || response.getData() == null || response.getData().getCandles() == null) {
             throw new IllegalStateException("Upstox historical candle response is incomplete or unsuccessful");
         }
-        // The repository transaction starts after the HTTP request and rolls back the whole response on failure.
-        candleRepository.saveCandles(instrumentKey, unit, interval, response.getData().getCandles());
+        // Persist the complete response atomically (joining an enrichment transaction when present).
+        candleRepository.saveCandles(instrumentKey, requestedUnit, requestedInterval, response.getData().getCandles());
         return response;
     }
 }

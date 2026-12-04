@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import javax.sql.DataSource;
+import com.trading.repository.market.MutualFundCandleService;
 
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
@@ -20,10 +21,12 @@ import com.trading.repository.UserPortfolioRepositoryFactory;
 /** Explicit host entry point; Coin infrastructure lives only for this synchronous invocation. */
 public class CoinTransactionUploadJobService {
     private final DataSource dataSource;
+    private final MutualFundCandleService candles;
     private final UserPortfolioRepositoryFactory repositories;
 
-    public CoinTransactionUploadJobService(DataSource dataSource, UserPortfolioRepositoryFactory repositories) {
+    public CoinTransactionUploadJobService(DataSource dataSource, UserPortfolioRepositoryFactory repositories, MutualFundCandleService candles) {
         this.dataSource = dataSource;
+        this.candles = candles;
         this.repositories = repositories;
     }
 
@@ -43,6 +46,7 @@ public class CoinTransactionUploadJobService {
             // Registering the shared datasource as a singleton leaves its lifecycle with the host.
             var beans = context.getBeanFactory();
             beans.registerSingleton("dataSource", dataSource);
+            beans.registerSingleton("mutualFundCandleService", candles);
             beans.registerSingleton("mutualFundBrokerAccountRepository", repositories.brokers(ownerUserId));
             beans.registerSingleton("mutualFundRepository", repositories.funds(ownerUserId));
             beans.registerSingleton("mutualFundTxnRepository", repositories.transactions(ownerUserId));

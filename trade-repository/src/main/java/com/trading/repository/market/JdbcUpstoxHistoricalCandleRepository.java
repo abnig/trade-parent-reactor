@@ -2,6 +2,7 @@ package com.trading.repository.market;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,7 +11,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 public class JdbcUpstoxHistoricalCandleRepository implements UpstoxHistoricalCandleRepository {
@@ -30,13 +32,14 @@ public class JdbcUpstoxHistoricalCandleRepository implements UpstoxHistoricalCan
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
 
     public JdbcUpstoxHistoricalCandleRepository(JdbcTemplate jdbc) {
         this.jdbc = new NamedParameterJdbcTemplate(jdbc);
+        this.transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
     }
 
     @Override
-    @Transactional
     public void saveCandles(String instrumentKey, String unit, int interval, List<List<Object>> candles) {
         if (candles == null) throw new IllegalArgumentException("Upstox candles are required");
         if (candles.isEmpty()) return;
@@ -63,7 +66,21 @@ public class JdbcUpstoxHistoricalCandleRepository implements UpstoxHistoricalCan
                 throw new IllegalArgumentException("Invalid Upstox candle at index " + index);
             }
         }
-        jdbc.batchUpdate(UPSERT, rows.toArray(SqlParameterSource[]::new));
+        transaction.executeWithoutResult(status -> jdbc.batchUpdate(UPSERT, rows.toArray(SqlParameterSource[]::new)));
+    }
+
+    @Override
+    public Long findDailyCandleId(String instrumentKey, LocalDate date) {
+        List<Long> ids = jdbc.queryForList("""
+                SELECT candle_id FROM upstox_historical_candle
+                WHERE instrument_key = :instrument AND candle_unit = 'days' AND candle_interval = 1
+                  AND candle_time >= :start AND candle_time < :end
+                """, new MapSqlParameterSource("instrument", instrumentKey)
+                .addValue("start", date.atStartOfDay(UpstoxHistoricalCandleService.MARKET_ZONE).toOffsetDateTime())
+                .addValue("end", date.plusDays(1).atStartOfDay(UpstoxHistoricalCandleService.MARKET_ZONE).toOffsetDateTime()),
+                Long.class);
+        // Do not choose arbitrarily if a provider returns multiple daily candles for a date.
+        return ids.size() == 1 ? ids.getFirst() : null;
     }
 
     private static BigDecimal decimal(Object value) {

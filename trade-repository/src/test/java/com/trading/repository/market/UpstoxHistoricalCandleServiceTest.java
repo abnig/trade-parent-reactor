@@ -64,6 +64,17 @@ class UpstoxHistoricalCandleServiceTest {
     }
 
     @Test
+    void fetchesDailyCandleForRequestedDateEvenWhenDefaultIsIntraday() {
+        java.time.LocalDate date = java.time.LocalDate.of(2020, 2, 3);
+        org.mockito.Mockito.when(repository.findDailyCandleId("BSE_INDEX|SENSEX", date)).thenReturn(37L);
+        Long id = service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX", "minutes", 5,
+                "2026-12-01T19:00:00Z").fetchDailyCandleId(date);
+        assertThat(id).isEqualTo(37L);
+        assertThat(request.get().urlString()).endsWith("/days/1/2020-02-03/2020-02-03");
+        verify(repository).findDailyCandleId("BSE_INDEX|SENSEX", date);
+    }
+
+    @Test
     void sendsExpectedRequestAndReturnsSdkCandleFields() {
         GetHistoricalCandleResponse response = service(SAMPLE, 200).fetchHistoricalCandles();
 

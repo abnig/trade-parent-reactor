@@ -13,8 +13,7 @@ DECLARE
         'coin_import_file_fund',
         'coin_import_period',
         'coin_import_file',
-        'mutual_fund_order',
-        'spring_ai_chat_memory'
+        'mutual_fund_order'
     ];
 BEGIN
     -- Hold locks through the transaction so inserts cannot race the empty check.

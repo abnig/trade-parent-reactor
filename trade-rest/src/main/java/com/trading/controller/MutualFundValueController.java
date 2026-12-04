@@ -18,6 +18,7 @@ import com.trading.dto.MutualFundValueDto;
 import com.trading.model.MutualFundValue;
 import com.trading.repository.MutualFundValueRepository;
 import com.trading.repository.PageRequest;
+import com.trading.repository.market.MutualFundCandleService;
 import com.trading.validation.MutualFundReferenceValidator;
 
 import jakarta.validation.Valid;
@@ -30,10 +31,12 @@ public class MutualFundValueController {
 
     private final MutualFundValueRepository repository;
     private final MutualFundReferenceValidator referenceValidator;
+    private final MutualFundCandleService candles;
 
     public MutualFundValueController(MutualFundValueRepository repository,
-                                     MutualFundReferenceValidator referenceValidator) {
+                                     MutualFundReferenceValidator referenceValidator, MutualFundCandleService candles) {
         this.repository = repository;
+        this.candles = candles;
         this.referenceValidator = referenceValidator;
     }
 
@@ -70,6 +73,8 @@ public class MutualFundValueController {
         MutualFundValue value = request.toModel();
 
         referenceValidator.requireMutualFund(value.getMutualFundId());
+
+        value.setCandleId(candles.resolveCandleId(value.getValueAsOfDate().toLocalDate()));
 
         MutualFundValue savedValue = repository.save(value);
 

@@ -25,6 +25,7 @@ import com.trading.model.result.FundInvestmentSummary;
 import com.trading.model.result.TransactionSummary;
 import com.trading.repository.MutualFundTxnRepository;
 import com.trading.repository.PageRequest;
+import com.trading.repository.market.MutualFundCandleService;
 import com.trading.security.AccountPrincipal;
 import com.trading.upload.ZerodhaTransactionUploadService;
 import com.trading.validation.MutualFundReferenceValidator;
@@ -40,12 +41,14 @@ public class MutualFundTxnController {
 
     private final MutualFundTxnRepository repository;
     private final MutualFundReferenceValidator referenceValidator;
+    private final MutualFundCandleService candles;
     private final ZerodhaTransactionUploadService uploadService;
 
     public MutualFundTxnController(MutualFundTxnRepository repository,
                                    MutualFundReferenceValidator referenceValidator,
-                                   ZerodhaTransactionUploadService uploadService) {
+                                   ZerodhaTransactionUploadService uploadService, MutualFundCandleService candles) {
         this.repository = repository;
+        this.candles = candles;
         this.referenceValidator = referenceValidator;
         this.uploadService = uploadService;
     }
@@ -99,6 +102,8 @@ public class MutualFundTxnController {
         MutualFundTxn txn = request.toModel();
 
         referenceValidator.requireMutualFund(txn.getMutualFundId());
+
+        txn.setCandleId(candles.resolveCandleId(txn.getTxnDate().toLocalDate()));
 
         MutualFundTxn savedTxn = repository.save(txn);
 

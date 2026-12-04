@@ -184,3 +184,36 @@ primary key and no foreign keys to users or accounts. Latest successful fetches
 refresh OHLC/counts and `updated_at`. No new domain response model, dependency,
 controller or scheduled job was added. The migration must be deployed before
 saving nonempty responses; see [schema and date semantics](DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026).
+
+## Optional candle linking on fund creation — 4 December 2026
+
+`MutualFundTxnController.create` and `MutualFundValueController.create` validate
+fund ownership, invoke
+[MutualFundCandleService.resolveCandleId](../../trade-repository/src/main/java/com/trading/repository/market/MutualFundCandleService.java)
+with the record's local date, and save the nullable ID through the owner-scoped
+repository. `CoinRecordMutualFundTxnWriter` performs the same enrichment for CSV
+transactions; `CoinTransactionUploadJobService` passes the service into its isolated
+context. Each file's writer caches both found IDs and missing results per date.
+Filtered PROCESSING records never reach the writer.
+
+`UpstoxHistoricalCandleService.fetchDailyCandleId` requests the configured instrument
+(default SENSEX), days/1, with both request dates equal to the record date. The
+existing no-argument API retains yesterday/today and configured interval behavior.
+`JdbcUpstoxHistoricalCandleRepository.findDailyCandleId` matches the exact India-local
+day by timestamp bounds and daily series. Zero or multiple matching rows return
+NULL; no previous-trading-day substitution occurs. A successful empty response may
+still resolve a previously stored exact-date candle.
+
+The optional service uses an explicit JDBC REQUIRES_NEW transaction, suspending
+Coin's JDBC file transaction. The candle writer uses an explicit JDBC transaction
+template rather than REST's default JPA manager. HTTP/response/SQL failures are
+caught outside the enrichment transaction and logged without provider/SQL details;
+financial persistence continues with NULL. Ordinary fund/transaction SQL failures
+still propagate and retain whole-file rollback. Independently committed shared
+candles may remain after a failed file, but fund creation and transactions roll back.
+
+`MutualFundTxn`/`MutualFundValue` and both owner-scoped/global JDBC implementations
+map nullable candleId. HTTP DTOs remain unchanged. Owner-scoped updates keep an ID
+for the same date and clear it on a date change; they do not make another API call.
+V17–V19 must exist before these repository reads/writes. No migration deployment,
+credential changes, external API call or service restart is part of this change.

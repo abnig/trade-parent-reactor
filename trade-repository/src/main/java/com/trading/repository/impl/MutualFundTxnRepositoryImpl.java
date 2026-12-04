@@ -46,8 +46,8 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
                 INSERT INTO mutual_fund_txn
                     (mutual_fund_id,
                      amount,
-                     txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id, candle_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING mutual_fund_txn_id
                 """;
 
@@ -60,7 +60,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
                 txn.getUnits(),
                 txn.getAvgPrice(),
                 txn.getTransactionType().name(),
-                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId()
+                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId(), txn.getCandleId()
         );
 
         txn.setMutualFundTxnId(generatedId);
@@ -79,7 +79,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, candle_id
 				FROM mutual_fund_txn
 				ORDER BY mutual_fund_txn_id
 				LIMIT ? OFFSET ?
@@ -104,7 +104,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, candle_id
 				FROM mutual_fund_txn
 				WHERE mutual_fund_txn_id = ?
 				""";
@@ -123,7 +123,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, candle_id
 				FROM mutual_fund_txn
 				WHERE mutual_fund_id = ?
 				ORDER BY txn_date DESC, mutual_fund_txn_id
@@ -202,6 +202,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 	private MutualFundTxn mapRow(ResultSet rs, int rowNum) throws java.sql.SQLException {
 
 		MutualFundTxn txn = new MutualFundTxn();
+        txn.setCandleId(rs.getObject("candle_id", Long.class));
         txn.setStatus(rs.getString("status"));
         txn.setExchangeOrderId(rs.getString("exchange_order_id"));
         txn.setRemarks(rs.getString("remarks"));

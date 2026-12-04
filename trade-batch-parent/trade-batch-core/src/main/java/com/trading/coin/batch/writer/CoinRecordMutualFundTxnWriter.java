@@ -6,20 +6,33 @@ import org.springframework.batch.infrastructure.item.ItemWriter;
 import com.trading.coin.batch.model.outbound.MutualFundTxnOutbound;
 import com.trading.coin.service.CoinBatchFailure;
 import com.trading.repository.MutualFundTxnRepository;
+import com.trading.repository.market.MutualFundCandleService;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Saves through the owner's repository in the enclosing file transaction. */
 public class CoinRecordMutualFundTxnWriter implements ItemWriter<MutualFundTxnOutbound> {
 
 	private final MutualFundTxnRepository transactions;
+    private final MutualFundCandleService candles;
+    private final Map<LocalDate, Long> candleIds = new HashMap<>();
 
-	public CoinRecordMutualFundTxnWriter(MutualFundTxnRepository transactions) {
+	public CoinRecordMutualFundTxnWriter(MutualFundTxnRepository transactions, MutualFundCandleService candles) {
 		this.transactions = transactions;
+        this.candles = candles;
 	}
 
 	@Override
 	public void write(Chunk<? extends MutualFundTxnOutbound> chunk) {
 		try {
-			for (MutualFundTxnOutbound item : chunk) transactions.save(item);
+			for (MutualFundTxnOutbound item : chunk) {
+                LocalDate date = item.getTxnDate().toLocalDate();
+                // This writer belongs to one isolated job execution; cache nulls too.
+                if (!candleIds.containsKey(date)) candleIds.put(date, candles.resolveCandleId(date));
+                item.setCandleId(candleIds.get(date));
+                transactions.save(item);
+            }
 		} catch (RuntimeException failure) {
 			// Batch logs and persists failures; database exceptions can contain private rows.
 			throw CoinBatchFailure.sanitized("WRITE", failure);

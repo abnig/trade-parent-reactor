@@ -1,6 +1,7 @@
 package com.trading.upload;
 
 import javax.sql.DataSource;
+import com.trading.repository.market.MutualFundCandleService;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,7 +13,7 @@ import com.trading.repository.UserPortfolioRepositoryFactory;
 public class CoinUploadConfiguration {
     @Bean
     CoinTransactionUploadJobService coinTransactionUploadJobService(
-            DataSource dataSource, UserPortfolioRepositoryFactory repositories) {
-        return new CoinTransactionUploadJobService(dataSource, repositories);
+            DataSource dataSource, UserPortfolioRepositoryFactory repositories, MutualFundCandleService candles) {
+        return new CoinTransactionUploadJobService(dataSource, repositories, candles);
     }
 }

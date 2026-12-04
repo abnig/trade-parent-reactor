@@ -97,7 +97,7 @@ class CoinUploadJobIntegrationTest {
             when(factory.brokers(42L)).thenReturn(brokers);
             when(factory.funds(42L)).thenReturn(funds);
             when(factory.transactions(42L)).thenReturn(transactions);
-            var launcher = new CoinTransactionUploadJobService(source, factory);
+            CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null));
             Path file = Files.writeString(directory.resolve("input.csv"), CSV);
             var first = launcher.runFile(file, 42L);
             Path retry = Files.writeString(directory.resolve("new-staged.csv"), CSV);
@@ -129,7 +129,7 @@ class CoinUploadJobIntegrationTest {
     void rejectsInvalidOwnerOrMissingFileBeforeOpeningAnImportContext() {
         var source = mock(DataSource.class);
         var factory = mock(UserPortfolioRepositoryFactory.class);
-        var launcher = new CoinTransactionUploadJobService(source, factory);
+        CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null));
         assertThatThrownBy(() -> launcher.runFile(directory, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> launcher.runFile(directory.resolve("missing.csv"), 42))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -144,6 +144,9 @@ class CoinUploadJobIntegrationTest {
 
     @Configuration(proxyBeanMethods = false)
     static class ProcessingDoubles {
+        @Bean com.trading.repository.market.MutualFundCandleService candles() {
+            return mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null);
+        }
         @Bean MutualFundTxnRepository transactions() { return mock(MutualFundTxnRepository.class); }
         @Bean CoinRecordProcessor coinRecordProcessor() throws Exception {
             var processor = mock(CoinRecordProcessor.class);

@@ -8,6 +8,11 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 public class MutualFundValue {
+    private Long candleId;
+
+    public Long getCandleId() { return candleId; }
+    public void setCandleId(Long candleId) { this.candleId = candleId; }
+
 
     private Long valId;
 

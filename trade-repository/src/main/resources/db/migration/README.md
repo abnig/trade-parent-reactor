@@ -1,6 +1,6 @@
 # Flyway migrations
 
-Source baseline: `719606a`, 16 November 2026, with dated additions below. This shared module packages **V1–V17**
+Source baseline: `719606a`, 16 November 2026, with dated additions below. This shared module packages **V1–V19**
 under `classpath:db/migration`. [Data model](../../../../../../docs/project-understanding/DATA_MODEL.md)
 owns the migration ledger, column dictionary and dated catalog evidence.
 
@@ -69,3 +69,25 @@ so V17 must be applied before fetching nonempty responses. It does not enable
 Flyway, change V1–V16, or apply itself to a running database. Reconcile actual
 history before normal migration; do not skip preceding migrations or repair
 checksums to hide drift. See the [schema contract](../../../../../../docs/project-understanding/DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026).
+
+## V18 candle identity primary key — 4 December 2026
+
+[V18__upstox_historical_candle_id.sql](V18__upstox_historical_candle_id.sql)
+adds `candle_id BIGINT GENERATED ALWAYS AS IDENTITY`, populating existing rows, and
+replaces the composite primary key with a `candle_id` primary key. The original four
+columns remain unique under `uq_upstox_historical_candle_series_time`; existing
+JDBC ON CONFLICT updates preserve IDs. Sequence gaps are normal, including after
+conflicting inserts or rolled-back transactions. V17 remains unchanged.
+This migration has not been applied to an application database.
+
+## V19 nullable fund candle references — 4 December 2026
+
+[V19__mutual_fund_candle_references.sql](V19__mutual_fund_candle_references.sql)
+adds nullable BIGINT `candle_id` foreign keys and indexes to `mutual_fund_txn` and
+`mutual_fund_value`, referencing `upstox_historical_candle(candle_id)`. Requires
+V18. Existing rows and inserts that omit the column remain null. Multiple rows
+may reference the same candle. Default NO ACTION prevents deleting or changing a
+referenced candle key. The migration does not backfill. Application creation now resolves the configured
+benchmark's exact daily candle and maps the nullable key through JDBC; HTTP DTOs
+remain unchanged. Missing candles and enrichment failures leave NULL.
+The migration has not been applied to an application database by this task.

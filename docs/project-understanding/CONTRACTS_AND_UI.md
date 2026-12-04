@@ -136,3 +136,13 @@ not a snapshot. There are no order/admin screens, recovery enrollment UI, or bro
 automation suite. Login/profile, loading, empty and error states are component-tested;
 this does not verify live cookies or DOM interactions. The [Coin guide](../COIN_BATCH_RUNBOOK.md)
 is authoritative for the current upload contract and remaining backend gaps.
+
+## Candle enrichment on creation — 4 December 2026
+
+Transaction/value POST payloads and response DTOs remain unchanged. After ownership
+validation, the server resolves the configured benchmark's daily candle for the
+submitted record date and stores its candle_id. Coin CSV imports do likewise using
+trade_date. Missing candles and enrichment failures allow creation with NULL.
+Updates do not fetch; changing the stored date clears the old link. No historical
+backfill or UI changes were introduced. See [implementation and transaction
+boundaries](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026).

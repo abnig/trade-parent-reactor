@@ -15,14 +15,40 @@ import com.trading.repository.MutualFundTxnRepository;
 
 class CoinRecordMutualFundTxnWriterTest {
     private final MutualFundTxnRepository transactions = mock(MutualFundTxnRepository.class);
-    private final CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(transactions);
+    private final com.trading.repository.market.MutualFundCandleService candles =
+            mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null);
+    private final CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(transactions, candles);
+
+    private MutualFundTxnOutbound transaction() {
+        MutualFundTxnOutbound item = new MutualFundTxnOutbound();
+        item.setTxnDate(java.time.LocalDateTime.of(2026, 12, 1, 12, 0));
+        return item;
+    }
+
+    @Test
+    void stampsCandleAndCachesLookupAcrossChunksIncludingMissingDates() {
+        java.time.LocalDate date = java.time.LocalDate.of(2026, 12, 1);
+        when(candles.resolveCandleId(date)).thenReturn(19L);
+        MutualFundTxnOutbound first = transaction();
+        MutualFundTxnOutbound second = transaction();
+        writer.write(new Chunk<>(first));
+        writer.write(new Chunk<>(second));
+        org.assertj.core.api.Assertions.assertThat(first.getCandleId()).isEqualTo(19L);
+        org.assertj.core.api.Assertions.assertThat(second.getCandleId()).isEqualTo(19L);
+        org.mockito.Mockito.verify(candles).resolveCandleId(date);
+        first.setTxnDate(first.getTxnDate().plusDays(1));
+        second.setTxnDate(second.getTxnDate().plusDays(1));
+        writer.write(new Chunk<>(first, second));
+        org.assertj.core.api.Assertions.assertThat(first.getCandleId()).isNull();
+        org.mockito.Mockito.verify(candles).resolveCandleId(date.plusDays(1));
+    }
 
     @Test
     void savesEveryTransactionThroughTheProvidedRepositoryInOrder() {
-        var first = new MutualFundTxnOutbound();
-        var second = new MutualFundTxnOutbound();
+        MutualFundTxnOutbound first = transaction();
+        MutualFundTxnOutbound second = transaction();
         writer.write(new Chunk<>(first, second));
-        var order = inOrder(transactions);
+        org.mockito.InOrder order = inOrder(transactions);
         order.verify(transactions).save(first);
         order.verify(transactions).save(second);
         order.verifyNoMoreInteractions();
@@ -30,14 +56,14 @@ class CoinRecordMutualFundTxnWriterTest {
 
     @Test
     void stopsOnRepositoryFailureAndRethrowsWithoutPrivateDatabaseDetails() {
-        var first = new MutualFundTxnOutbound();
-        var second = new MutualFundTxnOutbound();
-        var third = new MutualFundTxnOutbound();
+        MutualFundTxnOutbound first = transaction();
+        MutualFundTxnOutbound second = transaction();
+        MutualFundTxnOutbound third = transaction();
         when(transactions.save(second)).thenThrow(new DataIntegrityViolationException("PRIVATE_DATABASE_ROW"));
         assertThatThrownBy(() -> writer.write(new Chunk<>(first, second, third)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("COIN_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
-        var order = inOrder(transactions);
+        org.mockito.InOrder order = inOrder(transactions);
         order.verify(transactions).save(first);
         order.verify(transactions).save(second);
         order.verifyNoMoreInteractions();

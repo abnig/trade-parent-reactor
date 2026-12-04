@@ -58,6 +58,7 @@ class PostgresCoinPersistenceIntegrationTest {
     private MockMvc mvc;
     private long ownedFund;
     private long foreignFund;
+    private final com.trading.repository.market.MutualFundCandleService candles = org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null);
 
     @BeforeEach
     void setup() {
@@ -69,7 +70,8 @@ class PostgresCoinPersistenceIntegrationTest {
         var scripts = List.of("V2__spring_batch_schema.sql", "V3__application_schema.sql", "V5__create_app_user.sql",
                 "V6__portfolio_ownership.sql", "V9__mutual_fund_orders.sql", "V10__move_folio_to_mutual_fund.sql",
                 "V11__move_order_metadata_to_transactions.sql", "V12__unique_broker_account_per_owner.sql",
-                "V13__relax_mutual_fund_isin_length.sql");
+                "V13__relax_mutual_fund_isin_length.sql", "V17__upstox_historical_candles.sql",
+                "V18__upstox_historical_candle_id.sql", "V19__mutual_fund_candle_references.sql");
         var populator = new ResourceDatabasePopulator();
         scripts.forEach(name -> populator.addScript(new ClassPathResource("db/migration/" + name)));
         populator.execute(source);
@@ -80,10 +82,12 @@ class PostgresCoinPersistenceIntegrationTest {
         ownedFund = createFund(42, "SYNTHETIC", "TESTISIN");
         repositories.transactions(42).save(transaction(ownedFund, "prior-owned"));
         repositories.transactions(43).save(transaction(foreignFund, "prior-foreign"));
-        var service = new ZerodhaTransactionUploadService(directory, DataSize.ofMegabytes(1),
-                new CoinTransactionUploadJobService(source, repositories));
+        ZerodhaTransactionUploadService service = new ZerodhaTransactionUploadService(directory, DataSize.ofMegabytes(1),
+                new CoinTransactionUploadJobService(source, repositories, candles));
         mvc = MockMvcBuilders.standaloneSetup(new MutualFundTxnController(repositories.transactions(42),
-                new MutualFundReferenceValidator(repositories.brokers(42), repositories.funds(42)), service))
+                new MutualFundReferenceValidator(repositories.brokers(42), repositories.funds(42)), service, candles),
+                new com.trading.controller.MutualFundValueController(repositories.values(42),
+                        new MutualFundReferenceValidator(repositories.brokers(42), repositories.funds(42)), candles))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         var principal = new AccountPrincipal(new LoginAccount(42L, "synthetic-owner", "unused",
                 true, true, true, true, Set.of("ROLE_USER")));
@@ -93,6 +97,57 @@ class PostgresCoinPersistenceIntegrationTest {
 
     @AfterEach
     void clearPrincipal() { SecurityContextHolder.clearContext(); }
+
+    @Test
+    void manualCreationAndCoinImportPersistCandleIdsAndNullFallback() throws Exception {
+        Long candleId = jdbc.queryForObject("""
+                INSERT INTO upstox_historical_candle
+                    (instrument_key, candle_unit, candle_interval, candle_time,
+                     open_price, high_price, low_price, close_price, volume, open_interest)
+                VALUES ('BSE_INDEX|SENSEX', 'days', 1, '2026-12-01T00:00:00+05:30', 100, 101, 99, 100, 0, 0)
+                RETURNING candle_id
+                """, Long.class);
+        java.time.LocalDate date = java.time.LocalDate.of(2026, 12, 1);
+        org.mockito.Mockito.when(candles.resolveCandleId(date)).thenReturn(candleId);
+        upload(row(1) + row(2), 204);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id = ?", Integer.class, candleId))
+                .isEqualTo(2);
+        org.mockito.Mockito.verify(candles).resolveCandleId(date);
+        String txn = "{\"mutualFundId\":" + ownedFund + ",\"amount\":10,\"units\":1,\"avgPrice\":10,\"transactionType\":\"BUY\",\"txnDate\":\"2026-12-01\"}";
+        String value = "{\"mutualFundId\":" + ownedFund + ",\"totalValue\":10,\"valueAsOfDate\":\"2026-12-01\"}";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-txns")
+                .contentType("application/json").content(txn)).andExpect(status().isCreated());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
+                .contentType("application/json").content(value)).andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id = ?", Integer.class, candleId))
+                .isEqualTo(3);
+        assertThat(repositories.values(42).findAll(new PageRequest(0, 100)).getFirst().getCandleId()).isEqualTo(candleId);
+        com.trading.model.MutualFundValue savedValue = repositories.values(42).findAll(new PageRequest(0, 100)).getFirst();
+        assertThat(new com.trading.repository.impl.MutualFundValueRepositoryImpl(jdbc)
+                .findById(savedValue.getValId()).getCandleId()).isEqualTo(candleId);
+        assertThat(repositories.values(42).update(savedValue).getCandleId()).isEqualTo(candleId);
+        savedValue.setValueAsOfDate(savedValue.getValueAsOfDate().plusDays(1));
+        assertThat(repositories.values(42).update(savedValue).getCandleId()).isNull();
+        com.trading.model.MutualFundTxn savedTxn = repositories.transactions(42)
+                .findByMutualFundId(ownedFund, new PageRequest(0, 100)).stream()
+                .filter(item -> item.getCandleId() != null).findFirst().orElseThrow();
+        assertThat(new com.trading.repository.impl.MutualFundTxnRepositoryImpl(jdbc)
+                .findById(savedTxn.getMutualFundTxnId()).getCandleId()).isEqualTo(candleId);
+        assertThat(repositories.transactions(42).update(savedTxn).getCandleId()).isEqualTo(candleId);
+        savedTxn.setTxnDate(savedTxn.getTxnDate().plusDays(1));
+        assertThat(repositories.transactions(42).update(savedTxn).getCandleId()).isNull();
+        org.mockito.Mockito.when(candles.resolveCandleId(date)).thenReturn(null);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
+                .contentType("application/json").content(value)).andExpect(status().isCreated());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-txns")
+                .contentType("application/json").content(txn)).andExpect(status().isCreated());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_value WHERE candle_id IS NULL", Integer.class)).isEqualTo(2);
+        org.mockito.Mockito.clearInvocations(candles);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
+                .contentType("application/json").content(value.replace(":" + ownedFund + ",", ":" + foreignFund + ",")))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(candles);
+    }
 
     @Test
     void multipartUploadPersistsBuyAndSellWithExactFactsForTheSessionOwner() throws Exception {
@@ -253,7 +308,7 @@ class PostgresCoinPersistenceIntegrationTest {
 
     @Test
     void realWriterAndRepositoryRejectForgedForeignFundIdsAndRollBackPriorWrites() {
-        var writer = new CoinRecordMutualFundTxnWriter(repositories.transactions(42));
+        CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(repositories.transactions(42), candles);
         var transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> writer.write(new Chunk<>(
                 transaction(ownedFund, "valid"), transaction(foreignFund, "forged")))))

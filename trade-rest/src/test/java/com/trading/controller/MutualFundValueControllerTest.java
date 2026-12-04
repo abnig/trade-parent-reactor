@@ -35,6 +35,8 @@ import com.trading.validation.MutualFundReferenceValidator;
 @WebMvcTest(MutualFundValueController.class)
 @Import(GlobalExceptionHandler.class)
 class MutualFundValueControllerTest {
+    @MockitoBean
+    private com.trading.repository.market.MutualFundCandleService candles;
 
     @Autowired
     private MockMvc mockMvc;

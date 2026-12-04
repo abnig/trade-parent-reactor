@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "upstox.access-token=",
     "spring.datasource.url=jdbc:h2:mem:ownership;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
     "spring.datasource.driver-class-name=org.h2.Driver",
@@ -45,6 +46,8 @@ class SessionAndOwnershipTest {
                     .getContentAsString(StandardCharsets.UTF_8));
             for (String statement : sql.split(";")) if (!statement.isBlank()) jdbc.execute(statement);
         }
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN candle_id BIGINT");
         String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
         for (String username : new String[]{"alice", "bob", "disabled"}) {
             jdbc.update("INSERT INTO users(username,email,password,enabled) VALUES(?,?,?,?)", username, username + "@example.com", hash, !username.equals("disabled"));

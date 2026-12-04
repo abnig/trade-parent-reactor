@@ -571,3 +571,30 @@ SDK candle structure and retained request/precision behavior. Custom-model
 validation tests were replaced because that conversion no longer exists. The
 clean build removes obsolete custom-model class files. Earlier live-call evidence
 predates this follow-up; no live call or full regression suite was rerun.
+
+## Optional candle linking — 4 December 2026
+
+Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975` plus the pending V18/V19,
+candle-link implementation and pre-existing staged V16 edit. See
+[implementation](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026).
+
+**T:** Final `mvn -o clean verify -Pdev` executed 353 tests: 351 passed,
+2 failures, 0 errors/skips. All candle/service, controller, owner, Coin persistence
+and batch tests passed, including exact-date requests/India timezone matching,
+manual and CSV ID stamping, null fallback, per-file date caching, independent
+candle SQL rollback, financial rollback/retry, and clearing a link after a date
+edit. Existing H2 fixtures gained the nullable columns; MVC slices gained the new
+service mock. The earlier focused run passed before the explicit JDBC manager
+adjustment; the final full run verified that adjustment.
+
+The only final failures are `PostgresUnusedTableMigrationTest`:
+`nonemptyTableAbortsWithoutDroppingAnyRetiredTable` and
+`dropsOnlyRetiredTablesAndPreservesFrameworkAndApplicationTables`. The pre-existing
+staged V16 change removes spring_ai_chat_memory from the retirement candidates;
+the old tests still require it to be checked/dropped. This unrelated staged edit
+was preserved. REST packaging and aggregate coverage were not completed because
+the reactor stopped at those failures. Log: `/tmp/candle-link-full-verify.log`.
+`git diff --check` passed.
+
+No live Upstox call, application database migration or application restart was
+performed. Tests use synthetic SDK HTTP responses and disposable PostgreSQL/H2.

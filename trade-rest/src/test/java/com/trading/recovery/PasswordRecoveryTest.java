@@ -25,6 +25,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "upstox.access-token=",
     "spring.datasource.url=jdbc:h2:mem:recovery;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
     "spring.datasource.driver-class-name=org.h2.Driver",
@@ -55,6 +56,8 @@ class PasswordRecoveryTest {
             sql = adaptMigration(sql);
             for (String statement : sql.split(";")) if (!statement.isBlank()) jdbc.execute(statement);
         }
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN candle_id BIGINT");
         jdbc.update("INSERT INTO users(username,email,password) VALUES('alice','alice@example.com',?)", encoder.encode(PASSWORD));
         jdbc.update("INSERT INTO user_roles SELECT id,1 FROM users");
         assertTrue(repository.enroll(1, 0, service.hashAnswers(ANSWERS)));
