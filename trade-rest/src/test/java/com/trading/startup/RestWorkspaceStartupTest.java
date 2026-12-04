@@ -19,9 +19,9 @@ class RestWorkspaceStartupTest {
                 .isInstanceOf(ClassNotFoundException.class);
         assertThatThrownBy(() -> Class.forName("org.springframework.boot.batch.autoconfigure.BatchAutoConfiguration"))
                 .isInstanceOf(ClassNotFoundException.class);
-        try (var context = new AnnotationConfigApplicationContext()) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.register(TradeRestApplication.class);
-            var processor = new ConfigurationClassPostProcessor();
+            ConfigurationClassPostProcessor processor = new ConfigurationClassPostProcessor();
             processor.setEnvironment(context.getEnvironment());
             processor.setResourceLoader(context);
             processor.setBeanClassLoader(context.getClassLoader());

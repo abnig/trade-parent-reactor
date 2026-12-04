@@ -10,12 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -43,14 +45,14 @@ class PostgresCoinUploadIntegrationTest {
 
     @Test
     void multipartRequestRunsTheProductionCoinJobAndStoresItsFailureInPostgres() throws Exception {
-        var source = PostgresTestDatabase.dataSource("coin_upload_test");
-        var jdbc = new JdbcTemplate(source);
+        DriverManagerDataSource source = PostgresTestDatabase.dataSource("coin_upload_test");
+        JdbcTemplate jdbc = new JdbcTemplate(source);
         jdbc.execute("DROP SCHEMA public CASCADE");
         jdbc.execute("CREATE SCHEMA public");
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/V2__spring_batch_schema.sql"))
                 .execute(source);
-        var repositories = mock(UserPortfolioRepositoryFactory.class);
-        var brokers = mock(MutualFundBrokerAccountRepository.class);
+        UserPortfolioRepositoryFactory repositories = mock(UserPortfolioRepositoryFactory.class);
+        MutualFundBrokerAccountRepository brokers = mock(MutualFundBrokerAccountRepository.class);
         when(repositories.brokers(42L)).thenReturn(brokers);
         when(repositories.funds(42L)).thenReturn(mock(MutualFundRepository.class));
         when(repositories.transactions(42L)).thenReturn(mock(MutualFundTxnRepository.class));
@@ -59,13 +61,13 @@ class PostgresCoinUploadIntegrationTest {
         org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(new MutualFundTxnController(
                 mock(MutualFundTxnRepository.class), mock(MutualFundReferenceValidator.class), service, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
-        var principal = new AccountPrincipal(new LoginAccount(42L, "synthetic", "unused",
+        AccountPrincipal principal = new AccountPrincipal(new LoginAccount(42L, "synthetic", "unused",
                 true, true, true, true, Set.of("ROLE_USER")));
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
 
         // A missing account must produce job failure through the HTTP layer.
-        var file = new MockMultipartFile("file", "sample.csv", "text/csv",
+        MockMultipartFile file = new MockMultipartFile("file", "sample.csv", "text/csv",
                 ("client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
                         + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n"
                         + "SYNTHETIC,TESTISIN,Example,Direct,BUY,001,30/11/2026,10:00 AM,0001,10,1,10,COMPLETE,0002,example,tag\n")
@@ -78,11 +80,11 @@ class PostgresCoinUploadIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT status FROM batch_job_execution", String.class)).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='LOGGED_IN_USER'",
                 String.class)).isEqualTo("42");
-        var input = jdbc.queryForObject("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='inputFile'",
+        String input = jdbc.queryForObject("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='inputFile'",
                 String.class);
         assertThat(Path.of(input).getParent()).isEqualTo(directory);
         assertThat(Path.of(input)).doesNotExist();
-        try (var files = Files.list(directory)) { assertThat(files).isEmpty(); }
+        try (Stream<Path> files = Files.list(directory)) { assertThat(files).isEmpty(); }
         verify(brokers).findbyOwnerUserId(42L);
     }
 }

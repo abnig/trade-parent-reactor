@@ -35,13 +35,13 @@ public class CoinFileImportTasklet implements Tasklet {
 
     @Override
     public RepeatStatus execute(StepContribution contribution, ChunkContext context) throws Exception {
-        var outputs = new Chunk<List<BaseOutbound>>();
+        Chunk<List<BaseOutbound>> outputs = new Chunk<List<BaseOutbound>>();
         while (true) {
             checkStopped(contribution);
             CoinRecord record = reader.read();
             if (record == null) break;
             contribution.incrementReadCount();
-            var outboundItems = processor.process(record);
+            List<BaseOutbound> outboundItems = processor.process(record);
             if (outboundItems == null) {
                 contribution.incrementFilterCount();
             } else {

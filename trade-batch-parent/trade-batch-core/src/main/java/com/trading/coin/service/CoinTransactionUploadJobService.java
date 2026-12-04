@@ -8,11 +8,13 @@ import com.trading.repository.market.MutualFundCandleService;
 
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.launch.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.launch.JobRestartException;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import com.trading.coin.batch.config.CoinBatchConfiguration;
@@ -41,10 +43,10 @@ public class CoinTransactionUploadJobService {
             throw new IllegalArgumentException("Input file must be a readable regular file");
         String filename = normalizeFilename(originalFilename);
 
-        try (var context = new AnnotationConfigApplicationContext()) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             // No parent/component scan: do not inherit CLI runners or request-scoped REST proxies.
             // Registering the shared datasource as a singleton leaves its lifecycle with the host.
-            var beans = context.getBeanFactory();
+            ConfigurableListableBeanFactory beans = context.getBeanFactory();
             beans.registerSingleton("dataSource", dataSource);
             beans.registerSingleton("mutualFundCandleService", candles);
             beans.registerSingleton("mutualFundBrokerAccountRepository", repositories.brokers(ownerUserId));
@@ -52,7 +54,7 @@ public class CoinTransactionUploadJobService {
             beans.registerSingleton("mutualFundTxnRepository", repositories.transactions(ownerUserId));
             context.register(CoinBatchConfiguration.class);
             context.refresh();
-            var parameters = new JobParametersBuilder()
+            JobParameters parameters = new JobParametersBuilder()
                     .addString("filename", filename, true)
                     .addLong("LOGGED_IN_USER", ownerUserId, true)
                     .addString("inputFile", inputFile.toAbsolutePath().normalize().toString(), false)

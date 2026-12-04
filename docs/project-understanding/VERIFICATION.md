@@ -702,3 +702,36 @@ transaction-only dates, same-date rebasing after range/benchmark/price changes,
 zero/negative balances, unavailable starting amounts, axis extent and tooltips.
 This follow-up changes only frontend behavior and documentation; no new backend
 verification or live-browser check was performed.
+
+## Explicit Java types and source review — 4 December 2026
+
+Baseline `c80ea0bf43e634bf464df188f3a856f2b13ec319`, `feature/batch-testing`,
+with the prior chart/API/investment work preserved uncommitted. The user requested
+a code review and removal of every `var` usage.
+
+The static review covered the current benchmark chart/history API changes and
+the Java declaration replacements. The identified convention violations were
+311 inferred declarations (59 main-source, 252 test-source) across 48 files in
+repository, REST, batch core and CLI. They now use explicit types, including
+generic collections, JDBC resources, Spring contexts, authentication objects and
+test result types. Generic variance and resource closure were retained.
+No additional blocking issue was identified in the reviewed chart/API changes;
+this is source review, not runtime validation.
+
+Executed checks:
+
+- `mvn -o -Pdev test-compile -DskipTests` succeeded across all nine reactor
+  projects after the cleanup; application and test compilation only. Log:
+  `/tmp/explicit-types-after-compile.log`.
+- Java/JavaScript source scans found no remaining `var` keyword outside generated
+  output/dependencies. CSS custom-property `var(...)` functions remain valid CSS.
+- A before/after source comparison verified that the 48 Java cleanup files
+  changed only declaration types and imports relative to their pre-cleanup state.
+- `git diff --check` passed.
+
+The first compilation caught incorrectly shortened subpackage type names in
+the mechanical replacement; those names/imports were corrected before the final
+successful reactor compilation. No new tests were needed for declaration-only
+edits, and no tests were executed, as requested by the user. Existing chart tests
+remain prepared for the user's run. No application restart, database changes,
+commit or push.

@@ -33,7 +33,7 @@ public class SmtpResetMailSender implements ResetMailSender {
 
     @Override public void send(String email, String token) {
         requireConfigured();
-        var message = new SimpleMailMessage();
+        SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(from);
         message.setTo(email);
         message.setSubject("Reset your Trade Management password");
@@ -45,7 +45,7 @@ public class SmtpResetMailSender implements ResetMailSender {
 
     @Override public void sendUsername(String email, String username) {
         requireConfigured();
-        var message = new SimpleMailMessage();
+        SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(from);
         message.setTo(email);
         message.setSubject("Your Trade Management username");

@@ -1,5 +1,6 @@
 package com.trading.recovery;
 
+import com.trading.model.RecoveryAccount;
 import com.trading.model.RecoveryChallenge;
 import com.trading.repository.PasswordRecoveryRepository;
 import java.nio.charset.StandardCharsets;
@@ -48,7 +49,7 @@ public class PasswordRecoveryService {
     }
 
     public Map<Integer, String> hashAnswers(List<RecoveryRequests.Answer> answers) {
-        var plain = answerMap(answers);
+        Map<Integer, String> plain = answerMap(answers);
         if (!plain.keySet().equals(Set.of(1, 2, 3))) throw invalid("Provide answers to all three recovery questions.");
         Map<Integer, String> hashes = new LinkedHashMap<>();
         plain.forEach((id, answer) -> hashes.put(id, encoder.encode(normalizedDigest(answer))));
@@ -57,11 +58,11 @@ public class PasswordRecoveryService {
     public void enroll(long userId, RecoveryRequests.Enrollment request, String source) {
         rate("source:" + digest(source), 30);
         rate("enroll:" + userId, 5);
-        var account = repository.account(userId).orElseThrow(() -> invalid("Unable to update recovery answers."));
+        RecoveryAccount account = repository.account(userId).orElseThrow(() -> invalid("Unable to update recovery answers."));
         if (!account.eligible() || request.currentPassword().getBytes(StandardCharsets.UTF_8).length > 72
                 || !encoder.matches(request.currentPassword(), account.passwordHash()))
             throw invalid("Unable to update recovery answers. Check your current password.");
-        var hashes = hashAnswers(request.answers());
+        Map<Integer, String> hashes = hashAnswers(request.answers());
         if (!repository.enroll(userId, account.credentialVersion(), hashes)) throw invalid("Unable to update recovery answers.");
     }
     public ChallengeResponse start(String username, String source) {
@@ -70,12 +71,12 @@ public class PasswordRecoveryService {
         String accountKey = digest(username.toLowerCase(Locale.ROOT));
         rate("start:" + accountKey, 5);
         repository.purgeExpired(clock.instant());
-        var account = repository.account(username).orElse(null);
+        RecoveryAccount account = repository.account(username).orElse(null);
         boolean eligible = account != null && account.eligible() && repository.answers(account.id()).size() == 3;
         List<Question> selected = new ArrayList<>(QUESTIONS);
         Collections.shuffle(selected, random);
         String id = randomToken();
-        var challenge = new RecoveryChallenge(digest(id), eligible ? account.id() : null, accountKey,
+        RecoveryChallenge challenge = new RecoveryChallenge(digest(id), eligible ? account.id() : null, accountKey,
                 eligible ? account.recoveryVersion() : 0, selected.get(0).id(), selected.get(1).id());
         repository.createChallenge(challenge, clock.instant().plusSeconds(600));
         return new ChallengeResponse(id, List.copyOf(selected.subList(0, 2)), 600);
@@ -84,11 +85,11 @@ public class PasswordRecoveryService {
     public void verify(RecoveryRequests.Verify request, String source) {
         mail.requireConfigured();
         rate("source:" + digest(source), 30);
-        var challenge = repository.attempt(digest(request.challengeId()), clock.instant()).orElse(null);
+        RecoveryChallenge challenge = repository.attempt(digest(request.challengeId()), clock.instant()).orElse(null);
         if (challenge == null) return;
         rate("verify:" + challenge.accountKey(), 10);
-        var supplied = answerMap(request.answers());
-        var hashes = challenge.userId() == null ? Map.<Integer, String>of() : repository.answers(challenge.userId());
+        Map<Integer, String> supplied = answerMap(request.answers());
+        Map<Integer, String> hashes = challenge.userId() == null ? Map.<Integer, String>of() : repository.answers(challenge.userId());
         boolean first = encoder.matches(normalizedDigest(supplied.getOrDefault(challenge.questionOne(), "")),
                 hashes.getOrDefault(challenge.questionOne(), dummyHash));
         boolean second = encoder.matches(normalizedDigest(supplied.getOrDefault(challenge.questionTwo(), "")),
@@ -98,7 +99,7 @@ public class PasswordRecoveryService {
         String hash = digest(token);
         if (!repository.issueToken(challenge, hash, clock.instant(), clock.instant().plusSeconds(900))) return;
         try {
-            var account = repository.account(challenge.userId()).orElseThrow();
+            RecoveryAccount account = repository.account(challenge.userId()).orElseThrow();
             mail.send(account.email(), token);
         } catch (Exception failure) {
             repository.revokeToken(hash);
@@ -121,7 +122,7 @@ public class PasswordRecoveryService {
     private Map<Integer, String> answerMap(List<RecoveryRequests.Answer> answers) {
         Map<Integer, String> result = new LinkedHashMap<>();
         if (answers == null) throw invalid("Recovery answers are required.");
-        for (var answer : answers) {
+        for (RecoveryRequests.Answer answer : answers) {
             if (answer == null || answer.questionId() < 1 || answer.questionId() > 3 || answer.answer() == null
                     || answer.answer().isBlank() || answer.answer().length() > 256
                     || result.putIfAbsent(answer.questionId(), answer.answer()) != null)

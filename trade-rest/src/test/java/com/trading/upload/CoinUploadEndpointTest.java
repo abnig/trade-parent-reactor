@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,7 +66,7 @@ class CoinUploadEndpointTest {
 
     @BeforeEach
     void session() {
-        var account = mock(RecoveryAccount.class);
+        RecoveryAccount account = mock(RecoveryAccount.class);
         when(account.eligible()).thenReturn(true);
         when(account.credentialVersion()).thenReturn(0L);
         when(recovery.account(42L)).thenReturn(Optional.of(account));
@@ -108,7 +109,7 @@ class CoinUploadEndpointTest {
 
     @Test
     void failedJobIsAnHttpErrorAndStagedFileIsRemoved() throws Exception {
-        var failed = execution(BatchStatus.FAILED);
+        JobExecution failed = execution(BatchStatus.FAILED);
         when(jobs.runFile(any(), anyString(), anyLong())).thenReturn(failed);
         mvc.perform(multipart(ROUTE).file(file("csv")).with(user(principal())).with(csrf()))
                 .andExpect(status().isInternalServerError())
@@ -135,12 +136,12 @@ class CoinUploadEndpointTest {
     }
 
     private static JobExecution execution(BatchStatus status) {
-        var execution = mock(JobExecution.class);
+        JobExecution execution = mock(JobExecution.class);
         when(execution.getStatus()).thenReturn(status);
         return execution;
     }
 
     private static void assertNoStagedFiles() throws Exception {
-        try (var files = Files.list(directory)) { assertThat(files).isEmpty(); }
+        try (Stream<Path> files = Files.list(directory)) { assertThat(files).isEmpty(); }
     }
 }

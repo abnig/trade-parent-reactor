@@ -15,6 +15,8 @@ import org.springframework.batch.infrastructure.item.file.FlatFileParseException
 import org.springframework.core.io.ByteArrayResource;
 
 import com.trading.coin.batch.config.CoinBatchConfiguration;
+import com.trading.coin.batch.model.inbound.CoinRecord;
+import com.trading.coin.batch.reader.CoinRecordFileItemReader;
 
 class CoinCsvReaderTest {
     private static final String HEADER = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
@@ -24,10 +26,10 @@ class CoinCsvReaderTest {
     void wholeFileRetryIgnoresAnyPreviousReaderPosition() throws Exception {
         String csv = HEADER + "000123,TESTISIN,Example,Direct,BUY,001,01/12/2026,03:55 PM,0001,10,1,10,COMPLETE,FIRST,,\n"
                 + "000123,TESTISIN,Example,Direct,BUY,002,01/12/2026,03:55 PM,0001,10,1,10,COMPLETE,SECOND,,\n";
-        var reader = new CoinBatchConfiguration().coinRecordFileItemReader();
+        CoinRecordFileItemReader reader = new CoinBatchConfiguration().coinRecordFileItemReader();
         reader.setName("coin-retry");
         reader.setResource(new ByteArrayResource(csv.getBytes(StandardCharsets.UTF_8)));
-        var previous = new ExecutionContext();
+        ExecutionContext previous = new ExecutionContext();
         previous.putInt("coin-retry.read.count", 1);
         try {
             reader.open(previous);
@@ -44,11 +46,11 @@ class CoinCsvReaderTest {
     void configuredReaderSkipsHeaderAndMapsEveryDataRow(String lineEnding) throws Exception {
         String csv = HEADER + "000123,TESTISIN,\"Example, Fund\",Direct,BUY,000007,01/12/2026,03:55 PM,000001,10.50,0.5,21.00,COMPLETE,000009,\"  note, with comma  \",\"{\"\"tag\"\": [\"\"example\"\"]}\"\n"
                 + "000123,TESTISIN,Example Fund,Direct,SELL,000008,01/12/2026,12:00 AM,000001,10.50,0.5,21.00,COMPLETE,000010,,\n";
-        var reader = new CoinBatchConfiguration().coinRecordFileItemReader();
+        CoinRecordFileItemReader reader = new CoinBatchConfiguration().coinRecordFileItemReader();
         reader.setResource(new ByteArrayResource(csv.replace("\n", lineEnding).getBytes(StandardCharsets.UTF_8)));
         try {
             reader.open(new ExecutionContext());
-            var first = reader.read();
+            CoinRecord first = reader.read();
             assertThat(first.getClientId()).isEqualTo("000123");
             assertThat(first.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 1));
             assertThat(first.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
@@ -56,7 +58,7 @@ class CoinCsvReaderTest {
             assertThat(first.getAmount()).isEqualByComparingTo("10.50");
             assertThat(first.getRemarks()).isEqualTo("  note, with comma  ");
             assertThat(first.getTag()).isEqualTo("{\"tag\": [\"example\"]}");
-            var second = reader.read();
+            CoinRecord second = reader.read();
             assertThat(second.getTransactionMode()).isEqualTo("SELL");
             assertThat(second.getOrderedAt()).isEqualTo(LocalTime.MIDNIGHT);
             assertThat(second.getRemarks()).isEmpty();
@@ -70,7 +72,7 @@ class CoinCsvReaderTest {
     @Test
     void malformedFirstDataRowStillFailsAtLineTwo() {
         String csv = HEADER + "000123,TESTISIN,Example,Direct,BUY,001,invalid-date,03:55 PM,0001,10,1,10,COMPLETE,FIRST,,\n";
-        var reader = new CoinBatchConfiguration().coinRecordFileItemReader();
+        CoinRecordFileItemReader reader = new CoinBatchConfiguration().coinRecordFileItemReader();
         reader.setResource(new ByteArrayResource(csv.getBytes(StandardCharsets.UTF_8)));
         try {
             reader.open(new ExecutionContext());

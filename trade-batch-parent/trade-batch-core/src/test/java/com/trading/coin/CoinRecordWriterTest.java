@@ -25,10 +25,10 @@ class CoinRecordWriterTest {
 
     @Test
     void classifiesEveryElementAcrossMixedRowOutputsAndGroupsByWriter() throws Exception {
-        var fund = new MutualFundOutbound();
-        var first = new MutualFundTxnOutbound();
-        var second = new MutualFundTxnOutbound();
-        var anotherFund = new MutualFundOutbound();
+        MutualFundOutbound fund = new MutualFundOutbound();
+        MutualFundTxnOutbound first = new MutualFundTxnOutbound();
+        MutualFundTxnOutbound second = new MutualFundTxnOutbound();
+        MutualFundOutbound anotherFund = new MutualFundOutbound();
         writer.write(new Chunk<>(List.of(List.<BaseOutbound>of(fund, first),
                 List.<BaseOutbound>of(second, anotherFund))));
         assertThat(funds).containsExactly(fund, anotherFund);
@@ -38,7 +38,7 @@ class CoinRecordWriterTest {
     @Test
     void springSubclassClassifierRoutesAnOutboundSubclass() throws Exception {
         class SpecializedTransaction extends MutualFundTxnOutbound { }
-        var transaction = new SpecializedTransaction();
+        SpecializedTransaction transaction = new SpecializedTransaction();
         writer.write(new Chunk<>(List.of(List.<BaseOutbound>of(transaction))));
         assertThat(transactions).containsExactly(transaction);
         assertThat(funds).isEmpty();
@@ -67,7 +67,7 @@ class CoinRecordWriterTest {
     }
 
     private CoinRecordWriter writer() {
-        var composite = new ClassifierCompositeItemWriter<BaseOutbound>();
+        ClassifierCompositeItemWriter<BaseOutbound> composite = new ClassifierCompositeItemWriter<BaseOutbound>();
         composite.setClassifier(new CoinRecordOutboundClassifier(
                 chunk -> funds.addAll(chunk.getItems()), chunk -> transactions.addAll(chunk.getItems())));
         return new CoinRecordWriter(composite);

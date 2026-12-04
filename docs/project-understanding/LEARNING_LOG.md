@@ -814,3 +814,25 @@ now exposes the investment legend and original/indexed tooltips in both modes.
 passed. Added/updated tests were not executed, honoring the user's preference.
 No backend/schema/API changes, live-browser checks, commit or push in this
 follow-up. [Contract](CONTRACTS_AND_UI.md#value-history-benchmark-comparison--4-december-2026).
+
+## 2026-12-04 — Code review and explicit Java types throughout the repository
+
+Reviewed `c80ea0bf43e634bf464df188f3a856f2b13ec319` on `feature/batch-testing`,
+preserving the preceding uncommitted benchmark chart/API changes. The user
+reiterated the explicit-type rule and requested removal of every `var` usage.
+
+**C:** Replaced 311 inferred declarations in 48 Java files: 59 application and
+252 test declarations. Examples include
+[portfolio aggregation](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcAnalyticsRepository.java),
+[Coin job context/parameters](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/service/CoinTransactionUploadJobService.java),
+and [HTTP ownership tests](../../trade-rest/src/test/java/com/trading/security/SessionAndOwnershipTest.java).
+Compiler-resolved types guided the replacements; generic variance, nullable
+references and try-with-resources behavior were preserved. Source comparison
+confirmed only type declarations/imports changed during this cleanup. No remaining
+Java/JavaScript `var` keyword was found; CSS `var(...)` is unrelated and retained.
+Static review of current chart/history API changes found no further blocker.
+
+**Verification:** Full nine-project Maven application/test compilation passed
+with test execution skipped, plus diff/source checks. No tests were run, per the
+user's preference, and no deployment/database/Git publication action occurred.
+See [review scope and evidence](VERIFICATION.md#explicit-java-types-and-source-review--4-december-2026).

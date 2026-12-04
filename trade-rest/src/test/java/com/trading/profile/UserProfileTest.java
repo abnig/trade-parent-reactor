@@ -1,5 +1,6 @@
 package com.trading.profile;
 
+import com.trading.model.UserProfile;
 import com.trading.repository.UserProfileRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -16,7 +17,9 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -51,7 +54,7 @@ class UserProfileTest {
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
-        var hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
+        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
         for (String name : List.of("alice", "bob")) {
             jdbc.update("INSERT INTO users(username,email,password) VALUES(?,?,?)", name, name + "@example.com", hash);
         }
@@ -66,17 +69,17 @@ class UserProfileTest {
                     "ALTER TABLE users ADD COLUMN email_case_insensitive VARCHAR(100) GENERATED ALWAYS AS (LOWER(email)); CREATE UNIQUE INDEX idx_users_email_case_insensitive ON users(email_case_insensitive)");
     }
     MockHttpServletRequestBuilder csrf(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
-        var result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
-        var token = json.readTree(result.getResponse().getContentAsString());
+        MvcResult result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
+        JsonNode token = json.readTree(result.getResponse().getContentAsString());
         return request.session(session).header(token.get("headerName").asString(), token.get("token").asString());
     }
     MockHttpSession login(String username) throws Exception {
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         mvc.perform(csrf(post("/api/auth/login").param("username", username).param("password", PASSWORD), session)).andExpect(status().isNoContent());
         return session;
     }
     Map<String, Object> basic() {
-        var body = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("email", "alice@example.com"); body.put("firstName", "Alice Updated"); body.put("lastName", "New Last Name");
         body.put("phoneNumber", "+91 98765-43210"); body.put("avatarUrl", "https://example.com/new.png");
         return body;
@@ -92,7 +95,7 @@ class UserProfileTest {
                 .andExpect(status().isForbidden());
     }
     @Test void readsOnlyOwnProfileAndRejectsOwnershipOverrides() throws Exception {
-        var alice = login("alice");
+        MockHttpSession alice = login("alice");
         mvc.perform(get(PATH).session(alice)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.userId").value(1)).andExpect(jsonPath("$.username").value("alice"))
                 .andExpect(jsonPath("$.email").value("alice@example.com")).andExpect(jsonPath("$.firstName").value("Alice"))
@@ -107,9 +110,9 @@ class UserProfileTest {
         assertEquals("bob@example.com", repository.find(2).orElseThrow().email());
     }
     @Test void rejectsUnsupportedFieldsIncludingUsernameAndSecretsWithoutEchoingThem() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         for (String field : List.of("username", "userId", "id", "roles", "enabled", "password", "hintAnswerHash", "unknown")) {
-            var body = basic(); body.put(field, "sensitive-forbidden-value");
+            Map<String, Object> body = basic(); body.put(field, "sensitive-forbidden-value");
             String response = mvc.perform(update(body, session)).andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
             assertFalse(response.contains("sensitive-forbidden-value"));
         }
@@ -117,16 +120,16 @@ class UserProfileTest {
         assertEquals("Alice", repository.find(1).orElseThrow().firstName());
     }
     @Test void basicUpdatesNeedNoPasswordAndCanClearOptionalFields() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         mvc.perform(update(basic(), session)).andExpect(status().isOk()).andExpect(jsonPath("$.firstName").value("Alice Updated"));
-        var cleared = basic(); cleared.put("firstName", ""); cleared.put("lastName", null); cleared.put("phoneNumber", ""); cleared.put("avatarUrl", "");
+        Map<String, Object> cleared = basic(); cleared.put("firstName", ""); cleared.put("lastName", null); cleared.put("phoneNumber", ""); cleared.put("avatarUrl", "");
         mvc.perform(update(cleared, session)).andExpect(status().isOk());
-        var saved = repository.find(1).orElseThrow();
+        UserProfile saved = repository.find(1).orElseThrow();
         assertNull(saved.firstName()); assertNull(saved.lastName()); assertNull(saved.phoneNumber()); assertNull(saved.avatarUrl());
     }
     @Test void sensitiveUpdatesRequireCorrectCurrentPassword() throws Exception {
-        var session = login("alice");
-        var body = basic(); body.put("email", "new@example.com");
+        MockHttpSession session = login("alice");
+        Map<String, Object> body = basic(); body.put("email", "new@example.com");
         mvc.perform(update(body, session)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fieldErrors.currentPassword").exists());
         body.put("currentPassword", "wrong");
         mvc.perform(update(body, session)).andExpect(status().isForbidden());
@@ -136,14 +139,14 @@ class UserProfileTest {
         assertEquals("alice", repository.find(1).orElseThrow().username());
     }
     @Test void duplicateEmailIsConflictAndRollsBackAllProfileChanges() throws Exception {
-        var body = basic(); body.put("email", "BOB@example.com"); body.put("currentPassword", PASSWORD);
+        Map<String, Object> body = basic(); body.put("email", "BOB@example.com"); body.put("currentPassword", PASSWORD);
         mvc.perform(update(body, login("alice"))).andExpect(status().isConflict()).andExpect(jsonPath("$.fieldErrors.email").exists());
         assertEquals("Alice", repository.find(1).orElseThrow().firstName());
         assertEquals("alice@example.com", repository.find(1).orElseThrow().email());
     }
     @Test void validatesAllFieldsAndApprovedHintPair() throws Exception {
-        var session = login("alice");
-        var invalid = List.of(
+        MockHttpSession session = login("alice");
+        List<Map.Entry<String, String>> invalid = List.of(
                 Map.entry("email", "not-an-email"), Map.entry("email", "a".repeat(90) + "@example.com"),
                 Map.entry("firstName", "a".repeat(51)), Map.entry("lastName", "b".repeat(51)),
                 Map.entry("phoneNumber", "123456"), Map.entry("phoneNumber", "1234567890123456"),
@@ -151,24 +154,24 @@ class UserProfileTest {
                 Map.entry("avatarUrl", "javascript:alert(1)"), Map.entry("avatarUrl", "/relative.png"),
                 Map.entry("avatarUrl", "https://user:password@example.com/a.png"), Map.entry("avatarUrl", "https://example.com/" + "a".repeat(256)),
                 Map.entry("hintAnswer", " "), Map.entry("hintAnswer", "a".repeat(257)));
-        for (var entry : invalid) {
-            var body = basic(); body.put(entry.getKey(), entry.getValue());
+        for (Map.Entry<String, String> entry : invalid) {
+            Map<String, Object> body = basic(); body.put(entry.getKey(), entry.getValue());
             mvc.perform(update(body, session)).andExpect(status().isBadRequest());
         }
         for (int question : List.of(0, 4, 999)) {
-            var body = basic(); body.put("hintQuestion", question); body.put("hintAnswer", "a valid answer");
+            Map<String, Object> body = basic(); body.put("hintQuestion", question); body.put("hintAnswer", "a valid answer");
             mvc.perform(update(body, session)).andExpect(status().isBadRequest());
         }
-        var questionOnly = basic(); questionOnly.put("hintQuestion", 1);
+        Map<String, Object> questionOnly = basic(); questionOnly.put("hintQuestion", 1);
         mvc.perform(update(questionOnly, session)).andExpect(status().isBadRequest());
-        var answerOnly = basic(); answerOnly.put("hintAnswer", "a valid answer");
+        Map<String, Object> answerOnly = basic(); answerOnly.put("hintAnswer", "a valid answer");
         mvc.perform(update(answerOnly, session)).andExpect(status().isBadRequest());
         assertEquals("Alice", repository.find(1).orElseThrow().firstName());
     }
     @Test void hintsAreHashedNeverReturnedAndCannotAuthenticate() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         String answer = "my private profile answer";
-        var body = basic(); body.put("hintQuestion", 2); body.put("hintAnswer", answer);
+        Map<String, Object> body = basic(); body.put("hintQuestion", 2); body.put("hintAnswer", answer);
         mvc.perform(update(body, session)).andExpect(status().isBadRequest());
         body.put("currentPassword", PASSWORD);
         String response = mvc.perform(update(body, session)).andExpect(status().isOk())
@@ -180,13 +183,13 @@ class UserProfileTest {
         assertTrue(encoder.matches(UserProfileService.answerDigest(answer), hash));
         assertFalse(response.contains(hash)); assertFalse(response.contains(answer)); assertFalse(response.contains(PASSWORD));
         mvc.perform(get(PATH).session(session)).andExpect(jsonPath("$.hintAnswer").doesNotExist()).andExpect(jsonPath("$.hintAnswerHash").doesNotExist());
-        var guest = new MockHttpSession();
+        MockHttpSession guest = new MockHttpSession();
         mvc.perform(csrf(post("/api/auth/login").param("username", "alice").param("password", answer), guest)).andExpect(status().isUnauthorized());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM recovery_answer", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM password_reset_token", Integer.class));
     }
     @Test void longUtf8AnswersAreHashedWithoutBcryptTruncation() throws Exception {
-        var body = basic();
+        Map<String, Object> body = basic();
         String answer = "é".repeat(100);
         body.put("hintQuestion", 1); body.put("hintAnswer", answer); body.put("currentPassword", PASSWORD);
         mvc.perform(update(body, login("alice"))).andExpect(status().isOk());
@@ -196,15 +199,15 @@ class UserProfileTest {
     }
     @Test void failureSavingHintRollsBackEmailAndDetailsTogether() throws Exception {
         jdbc.execute("ALTER TABLE user_details ADD CONSTRAINT test_no_hint CHECK (hint_question_id IS NULL)");
-        var body = basic(); body.put("email", "new@example.com"); body.put("hintQuestion", 1);
+        Map<String, Object> body = basic(); body.put("email", "new@example.com"); body.put("hintQuestion", 1);
         body.put("hintAnswer", "a private answer"); body.put("currentPassword", PASSWORD);
         mvc.perform(update(body, login("alice"))).andExpect(status().isBadRequest());
         assertEquals("alice@example.com", repository.find(1).orElseThrow().email());
         assertEquals("Alice", repository.find(1).orElseThrow().firstName());
     }
     @Test void ordinaryEditsPreserveHintAndReplacingQuestionRequiresNewAnswer() throws Exception {
-        var session = login("alice");
-        var body = basic(); body.put("hintQuestion", 1); body.put("hintAnswer", "a private answer"); body.put("currentPassword", PASSWORD);
+        MockHttpSession session = login("alice");
+        Map<String, Object> body = basic(); body.put("hintQuestion", 1); body.put("hintAnswer", "a private answer"); body.put("currentPassword", PASSWORD);
         mvc.perform(update(body, session)).andExpect(status().isOk());
         String oldHash = jdbc.queryForObject("SELECT hint_answer_hash FROM user_details WHERE user_id=1", String.class);
         mvc.perform(update(basic(), session)).andExpect(status().isOk()).andExpect(jsonPath("$.hintQuestion").value(1));
@@ -217,26 +220,26 @@ class UserProfileTest {
     }
     @Test void missingDetailsRowCanBeReadAndCreated() throws Exception {
         jdbc.update("DELETE FROM user_details WHERE user_id=1");
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         mvc.perform(get(PATH).session(session)).andExpect(status().isOk()).andExpect(jsonPath("$.hintAnswerSet").value(false));
         mvc.perform(update(basic(), session)).andExpect(status().isOk()).andExpect(jsonPath("$.firstName").value("Alice Updated"));
     }
     @Test void emailChangeInvalidatesPreviouslyIssuedRecoveryMaterial() throws Exception {
         jdbc.update("INSERT INTO password_reset_token(token_hash,user_id,expires_at) VALUES('opaque-hash',1,CURRENT_TIMESTAMP)");
-        var body = basic(); body.put("email", "new@example.com"); body.put("currentPassword", PASSWORD);
+        Map<String, Object> body = basic(); body.put("email", "new@example.com"); body.put("currentPassword", PASSWORD);
         mvc.perform(update(body, login("alice"))).andExpect(status().isOk());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM password_reset_token", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT recovery_version FROM users WHERE id=1", Integer.class));
     }
     @Test void staleCredentialsCannotAuthorizeAnUpdateEvenAfterFilterCheck() {
         jdbc.update("UPDATE users SET credential_version=1 WHERE id=1");
-        var request = new ProfileUpdateRequest("new@example.com", null, null, null, null, null, null, PASSWORD);
-        var failure = assertThrows(ProfileException.class, () -> service.update(1, 0, request));
+        ProfileUpdateRequest request = new ProfileUpdateRequest("new@example.com", null, null, null, null, null, null, PASSWORD);
+        ProfileException failure = assertThrows(ProfileException.class, () -> service.update(1, 0, request));
         assertEquals(401, failure.status().value());
         assertEquals("alice@example.com", repository.find(1).orElseThrow().email());
     }
     @Test void disabledSessionsCannotReadOrWriteProfiles() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         jdbc.update("UPDATE users SET enabled=FALSE WHERE id=1");
         mvc.perform(get(PATH).session(session)).andExpect(status().isUnauthorized());
         assertTrue(session.isInvalid());

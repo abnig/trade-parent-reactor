@@ -25,7 +25,7 @@ public class CoinRecordOutboundClassifier implements Classifier<BaseOutbound, It
 
     @Override
     public ItemWriter<? super BaseOutbound> classify(BaseOutbound item) {
-        var writer = classifier.classify(item);
+        ItemWriter<? super BaseOutbound> writer = classifier.classify(item);
         if (writer == null) throw new IllegalArgumentException("Unsupported Coin output type");
         return writer;
     }
@@ -33,7 +33,7 @@ public class CoinRecordOutboundClassifier implements Classifier<BaseOutbound, It
     // Preserve typed writer contracts without unchecked generic casts.
     private static <T extends BaseOutbound> ItemWriter<BaseOutbound> typedWriter(Class<T> type, ItemWriter<T> writer) {
         return items -> {
-            var typed = new Chunk<T>();
+            Chunk<T> typed = new Chunk<T>();
             for (BaseOutbound item : items) typed.add(type.cast(item));
             writer.write(typed);
         };

@@ -1,6 +1,10 @@
 package com.trading.security;
 
+import com.trading.model.result.FundInvestmentSummary;
+import com.trading.repository.MutualFundBrokerAccountRepository;
+import com.trading.repository.impl.MutualFundBrokerAccountRepositoryImpl;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,7 +15,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -79,13 +85,13 @@ class SessionAndOwnershipTest {
     }
 
     @Test void brokerOwnerLookupCannotOverrideTheRepositoryOwner() {
-        var alice = repositories.brokers(1);
+        MutualFundBrokerAccountRepository alice = repositories.brokers(1);
         assertEquals(java.util.List.of(1L), alice.findbyOwnerUserId(1L).stream()
                 .map(com.trading.model.MutualFundBrokerAccount::getId).toList());
         assertTrue(alice.findbyOwnerUserId(2L).isEmpty());
         assertTrue(alice.findbyOwnerUserId(null).isEmpty());
 
-        var unscoped = new com.trading.repository.impl.MutualFundBrokerAccountRepositoryImpl(jdbc);
+        MutualFundBrokerAccountRepositoryImpl unscoped = new com.trading.repository.impl.MutualFundBrokerAccountRepositoryImpl(jdbc);
         assertEquals(java.util.List.of(2L), unscoped.findbyOwnerUserId(2L).stream()
                 .map(com.trading.model.MutualFundBrokerAccount::getId).toList());
         assertTrue(unscoped.findbyOwnerUserId(999L).isEmpty());
@@ -102,27 +108,27 @@ class SessionAndOwnershipTest {
     }
 
     private MockHttpServletRequestBuilder secured(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
-        var result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
-        var token = json.readTree(result.getResponse().getContentAsString());
+        MvcResult result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
+        JsonNode token = json.readTree(result.getResponse().getContentAsString());
         return request.session(session).header(token.get("headerName").asString(), token.get("token").asString());
     }
 
     private MockHttpSession login(String username) throws Exception {
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         mvc.perform(secured(post("/api/auth/login").param("username", username).param("password", PASSWORD), session))
                 .andExpect(status().isNoContent());
         return session;
     }
 
     @Test void duplicateBrokerAccountsAreRejectedForOneOwnerButAllowedAcrossOwners() throws Exception {
-        var alice = login("alice");
+        MockHttpSession alice = login("alice");
         String duplicate = "{\"brokerName\":\"Broker 1\",\"accountId\":\"Account 1\"}";
         mvc.perform(secured(post("/api/broker-accounts"), alice).contentType("application/json").content(duplicate))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Request violates a data constraint."));
         mvc.perform(secured(post("/api/broker-accounts"), login("bob")).contentType("application/json").content(duplicate))
                 .andExpect(status().isCreated());
-        var created = mvc.perform(secured(post("/api/broker-accounts"), alice).contentType("application/json")
+        MvcResult created = mvc.perform(secured(post("/api/broker-accounts"), alice).contentType("application/json")
                         .content("{\"brokerName\":\"Broker 1\",\"accountId\":\"Another account\"}"))
                 .andExpect(status().isCreated()).andReturn();
         long id = json.readTree(created.getResponse().getContentAsString()).get("id").asLong();
@@ -150,7 +156,7 @@ class SessionAndOwnershipTest {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].mutualFundId").value(2))
                 .andExpect(jsonPath("$[0].totalInvested").value(20));
-        var unscoped = new com.trading.repository.impl.MutualFundTxnRepositoryImpl(jdbc).getFundInvestments();
+        List<FundInvestmentSummary> unscoped = new com.trading.repository.impl.MutualFundTxnRepositoryImpl(jdbc).getFundInvestments();
         assertEquals(4, unscoped.size());
         assertEquals(0, unscoped.getFirst().totalInvested().compareTo(new java.math.BigDecimal("106")));
     }
@@ -169,7 +175,7 @@ class SessionAndOwnershipTest {
     }
 
     @Test void loginRestoresSessionAndLogoutInvalidatesIt() throws Exception {
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         String oldId = session.getId();
         mvc.perform(secured(post("/api/auth/login").param("username", "alice").param("password", PASSWORD), session))
                 .andExpect(status().isNoContent());
@@ -193,14 +199,14 @@ class SessionAndOwnershipTest {
     @Test void csrfRequiredForLoginRegistrationAndAuthenticatedWrites() throws Exception {
         mvc.perform(post("/api/auth/login").param("username", "alice").param("password", PASSWORD)).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/register").contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         mvc.perform(delete(PATHS[2] + "/1").session(session)).andExpect(status().isForbidden());
         mvc.perform(post("/api/auth/logout").session(session)).andExpect(status().isForbidden());
     }
 
     @Test void eachUserSeesOnlyOwnListsAndTotalsAndUnassignedDataIsHidden() throws Exception {
         for (int owner = 1; owner <= 2; owner++) {
-            var session = login(owner == 1 ? "alice" : "bob");
+            MockHttpSession session = login(owner == 1 ? "alice" : "bob");
             for (String path : PATHS) {
                 mvc.perform(get(path).session(session)).andExpect(status().isOk())
                         .andExpect(jsonPath("$.totalElements").value(1)).andExpect(jsonPath("$.content.length()").value(1));
@@ -222,7 +228,7 @@ class SessionAndOwnershipTest {
     }
 
     @Test void crossUserUpdatesDeletesAndParentReassignmentAreRejected() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         String[] bodies = {"{\"brokerName\":\"Changed\",\"accountId\":\"X\"}", FUND, TXN, VALUE};
         for (int n = 0; n < PATHS.length; n++) {
             mvc.perform(secured(put(PATHS[n] + "/2").contentType("application/json").content(bodies[n]), session)).andExpect(status().isNotFound());
@@ -238,7 +244,7 @@ class SessionAndOwnershipTest {
     }
 
     @Test void ownedCreatesUpdatesAndDeletesWorkAndOwnerCannotBeSpoofed() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         mvc.perform(secured(post(PATHS[0]).contentType("application/json")
                 .content("{\"id\":2,\"brokerName\":\"New\",\"accountId\":\"New\",\"ownerUserId\":2}"), session))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(4));
@@ -268,7 +274,7 @@ class SessionAndOwnershipTest {
             jdbc.update("INSERT INTO mutual_fund_value(mutual_fund_id,total_value,value_as_of_date) VALUES(1,?,?)",
                     i, java.time.LocalDateTime.of(2020, 1, 1, 0, 0).plusDays(104 - i));
         }
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         mvc.perform(get("/api/analytics/funds").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(106))
                 .andExpect(jsonPath("$[0].brokerAccountId").value(1));
@@ -279,7 +285,7 @@ class SessionAndOwnershipTest {
         // Shared management endpoints retain their existing pagination contract.
         mvc.perform(get("/api/mutual-funds").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(106)).andExpect(jsonPath("$.content.length()").value(20));
-        var bob = login("bob");
+        MockHttpSession bob = login("bob");
         mvc.perform(get("/api/analytics/funds").session(bob)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].mutualFundId").value(2));
     }
@@ -287,7 +293,7 @@ class SessionAndOwnershipTest {
     @Test void analyticsRequiresLoginAndHidesForeignUnknownAndUnassignedHistory() throws Exception {
         mvc.perform(get("/api/analytics/funds")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/analytics/funds/1/values")).andExpect(status().isUnauthorized());
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         for (long fundId : new long[]{2, 3, 999}) {
             mvc.perform(get("/api/analytics/funds/" + fundId + "/values").session(session))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
@@ -370,12 +376,12 @@ class SessionAndOwnershipTest {
     }
 
     @Test void registrationRemainsPublicButDoesNotLogUserIn() throws Exception {
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         mvc.perform(secured(post("/api/auth/register").contentType("application/json")
                 .content("{\"username\":\"newuser\",\"email\":\"new@example.com\",\"password\":\"a-long-password\",\"roles\":[\"ROLE_ADMIN\"]}"), session))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.roles[0]").value("ROLE_USER"));
         mvc.perform(get("/api/auth/me").session(session)).andExpect(status().isUnauthorized());
-        var loggedIn = login("newuser");
+        MockHttpSession loggedIn = login("newuser");
         mvc.perform(get(PATHS[0]).session(loggedIn)).andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
     }
 }

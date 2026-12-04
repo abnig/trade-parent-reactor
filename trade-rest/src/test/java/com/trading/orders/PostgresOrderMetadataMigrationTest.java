@@ -3,6 +3,8 @@ package com.trading.orders;
 import com.trading.support.PostgresTestDatabase;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PostgresOrderMetadataMigrationTest {
@@ -20,10 +23,10 @@ class PostgresOrderMetadataMigrationTest {
     private String schema;
 
     @BeforeEach void setupV10() throws Exception {
-        var database = PostgresTestDatabase.dataSource("order_test");
+        DriverManagerDataSource database = PostgresTestDatabase.dataSource("order_test");
         schema = "metadata_test_" + UUID.randomUUID().toString().replace("-", "");
         new JdbcTemplate(database).execute("CREATE SCHEMA " + schema);
-        var properties = new java.util.Properties();
+        Properties properties = new java.util.Properties();
         properties.setProperty("currentSchema", schema);
         database.setConnectionProperties(properties);
         source = database;
@@ -62,11 +65,11 @@ class PostgresOrderMetadataMigrationTest {
         jdbc.update("INSERT INTO mutual_fund_order(mutual_fund_id,mutual_fund_txn_id,status,exchange_order_id,tag,settlement_id) VALUES(2,2,'COMPLETE','000123','coinandroidsip','000007')");
         // An order without any metadata can remain unlinked.
         jdbc.update("INSERT INTO mutual_fund_order(mutual_fund_id) VALUES(3)");
-        var flyway = migration();
+        Flyway flyway = migration();
         assertEquals(1, flyway.migrate().migrationsExecuted);
         flyway.validate();
         assertEquals(0, flyway.migrate().migrationsExecuted);
-        var first = jdbc.queryForMap("SELECT * FROM mutual_fund_txn WHERE mutual_fund_txn_id=1");
+        Map<String, Object> first = jdbc.queryForMap("SELECT * FROM mutual_fund_txn WHERE mutual_fund_txn_id=1");
         assertEquals("PROCESSING", first.get("status"));
         assertEquals("000123", first.get("exchange_order_id"));
         assertEquals("Processing information", first.get("remarks"));

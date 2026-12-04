@@ -28,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.trading.exception.GlobalExceptionHandler;
 import com.trading.exception.InvalidReferenceException;
@@ -50,8 +51,8 @@ class MutualFundTxnControllerTest {
     }
 
     @Test void metadataRoundTripsThroughCreateUpdateAndAllReadEndpoints() throws Exception {
-        var timestamp = LocalDateTime.of(2026, 1, 15, 0, 0);
-        var txn = new MutualFundTxn(7L, 1L, BigDecimal.TEN, BigDecimal.ONE,
+        LocalDateTime timestamp = LocalDateTime.of(2026, 1, 15, 0, 0);
+        MutualFundTxn txn = new MutualFundTxn(7L, 1L, BigDecimal.TEN, BigDecimal.ONE,
                 BigDecimal.TEN, timestamp, timestamp, timestamp, "BUY");
         txn.setStatus("PROCESSING");
         txn.setExchangeOrderId("00009876");
@@ -66,7 +67,7 @@ class MutualFundTxnControllerTest {
                  "exchangeOrderId":"00009876","settlementId":"000123",
                  "remarks":"Processing information","tag":"{\\"tag\\": [\\"coinandroid\\"]}"}
                 """;
-        for (var request : List.of(post("/api/mutual-fund-txns"), put("/api/mutual-fund-txns/7"))) {
+        for (MockHttpServletRequestBuilder request : List.of(post("/api/mutual-fund-txns"), put("/api/mutual-fund-txns/7"))) {
             mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().is2xxSuccessful())
                     .andExpect(jsonPath("$.status", is(txn.getStatus())))
@@ -232,8 +233,8 @@ class MutualFundTxnControllerTest {
 
     @Test
     void formatsDatesAcrossReadEndpointsAndPreservesAuditTimestamps() throws Exception {
-        var timestamp = LocalDateTime.of(2026, 9, 9, 23, 30);
-        var txn = new MutualFundTxn(7L, 1L, BigDecimal.TEN, BigDecimal.ONE,
+        LocalDateTime timestamp = LocalDateTime.of(2026, 9, 9, 23, 30);
+        MutualFundTxn txn = new MutualFundTxn(7L, 1L, BigDecimal.TEN, BigDecimal.ONE,
                 BigDecimal.TEN, timestamp, timestamp, timestamp, "SELL");
         when(repository.findById(7L)).thenReturn(txn);
         when(repository.findAll(any())).thenReturn(List.of(txn));

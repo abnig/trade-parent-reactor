@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -42,8 +43,8 @@ class ZerodhaTransactionUploadServiceTest {
             inputs.add(input);
             return execution(BatchStatus.COMPLETED);
         });
-        var service = service(100);
-        var file = file("../../outside.csv", "synthetic csv");
+        ZerodhaTransactionUploadService service = service(100);
+        MockMultipartFile file = file("../../outside.csv", "synthetic csv");
         service.upload(file, 42L);
         service.upload(file, 42L);
         assertThat(inputs).hasSize(2).doesNotHaveDuplicates();
@@ -53,7 +54,7 @@ class ZerodhaTransactionUploadServiceTest {
 
     @Test
     void rejectsEmptyOversizedAndUnauthenticatedUploadsWithoutLaunching() {
-        var service = service(4);
+        ZerodhaTransactionUploadService service = service(4);
         assertFailure(() -> service.upload(file("test.csv", ""), 1), HttpStatus.BAD_REQUEST);
         assertFailure(() -> service.upload(file("test.csv", "12345"), 1), HttpStatus.CONTENT_TOO_LARGE);
         assertFailure(() -> service.upload(file("test.csv", "123"), 0), HttpStatus.UNAUTHORIZED);
@@ -74,8 +75,8 @@ class ZerodhaTransactionUploadServiceTest {
         when(jobs.runFile(any(), eq("Report.csv"), eq(42L)))
                 .thenThrow(new CoinUploadConflictException("A Coin upload with this filename has already completed."))
                 .thenReturn(execution(BatchStatus.COMPLETED));
-        var service = service(100);
-        var file = file("C:\\fakepath\\Report.csv", "csv");
+        ZerodhaTransactionUploadService service = service(100);
+        MockMultipartFile file = file("C:\\fakepath\\Report.csv", "csv");
         assertFailure(() -> service.upload(file, 42), HttpStatus.CONFLICT);
         assertEmptyDirectory();
         service.upload(file, 42);
@@ -84,7 +85,7 @@ class ZerodhaTransactionUploadServiceTest {
 
     @Test
     void enforcesStreamLimitEvenIfDeclaredSizeIsWrong() throws Exception {
-        var file = new MockMultipartFile("file", "test.csv", "text/csv", "12345".getBytes()) {
+        MockMultipartFile file = new MockMultipartFile("file", "test.csv", "text/csv", "12345".getBytes()) {
             @Override public long getSize() { return 1; }
         };
         assertFailure(() -> service(4).upload(file, 1), HttpStatus.CONTENT_TOO_LARGE);
@@ -94,7 +95,7 @@ class ZerodhaTransactionUploadServiceTest {
 
     @Test
     void removesPartialFilesOnReadFailureAndDoesNotLeakDetails() throws Exception {
-        var file = new MockMultipartFile("file", "test.csv", "text/csv", "123".getBytes()) {
+        MockMultipartFile file = new MockMultipartFile("file", "test.csv", "text/csv", "123".getBytes()) {
             @Override public java.io.InputStream getInputStream() throws IOException {
                 throw new IOException("private path or source data");
             }
@@ -108,9 +109,9 @@ class ZerodhaTransactionUploadServiceTest {
 
     @Test
     void reportsBatchAndLaunchFailuresCleansUpAndReleasesTheSlot() throws Exception {
-        var service = service(100);
-        var failed = execution(BatchStatus.FAILED);
-        var completed = execution(BatchStatus.COMPLETED);
+        ZerodhaTransactionUploadService service = service(100);
+        JobExecution failed = execution(BatchStatus.FAILED);
+        JobExecution completed = execution(BatchStatus.COMPLETED);
         when(jobs.runFile(any(), anyString(), anyLong()))
                 .thenReturn(failed)
                 .thenThrow(new IllegalStateException("private database row"))
@@ -125,7 +126,7 @@ class ZerodhaTransactionUploadServiceTest {
 
     @Test
     void rejectsAnotherUploadWhileTheJobStillUsesItsFile() throws Exception {
-        var service = service(100);
+        ZerodhaTransactionUploadService service = service(100);
         when(jobs.runFile(any(), anyString(), anyLong())).thenAnswer(call -> {
             Path input = call.getArgument(0);
             assertThat(input).exists();
@@ -146,7 +147,7 @@ class ZerodhaTransactionUploadServiceTest {
     }
 
     private static JobExecution execution(BatchStatus status) {
-        var execution = mock(JobExecution.class);
+        JobExecution execution = mock(JobExecution.class);
         when(execution.getStatus()).thenReturn(status);
         return execution;
     }
@@ -157,6 +158,6 @@ class ZerodhaTransactionUploadServiceTest {
     }
 
     private void assertEmptyDirectory() throws IOException {
-        try (var files = Files.list(directory)) { assertThat(files).isEmpty(); }
+        try (Stream<Path> files = Files.list(directory)) { assertThat(files).isEmpty(); }
     }
 }

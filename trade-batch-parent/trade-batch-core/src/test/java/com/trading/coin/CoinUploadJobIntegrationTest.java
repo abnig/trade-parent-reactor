@@ -20,6 +20,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.job.parameters.JobParameters;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.repository.JobRepository;
@@ -52,20 +54,20 @@ class CoinUploadJobIntegrationTest {
     @Test
     @SuppressWarnings({"rawtypes", "unchecked"})
     void realReaderStepAndJobRunSynchronouslyWithProcessingAndPersistenceTestDoubles() throws Exception {
-        var source = database();
-        try (var context = new AnnotationConfigApplicationContext()) {
+        EmbeddedDatabase source = database();
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getBeanFactory().registerSingleton("dataSource", source);
             context.register(CoinBatchConfiguration.class, ProcessingDoubles.class);
             context.refresh();
-            var repository = context.getBean(JobRepository.class);
+            JobRepository repository = context.getBean(JobRepository.class);
             assertThat(repository.getJobNames()).isEmpty();
             assertThat(context.getBeansOfType(Job.class)).containsOnlyKeys(CoinBatchConfiguration.JOB_NAME);
             assertThat(context.getBean(CoinBatchConfiguration.JOB_NAME, Job.class).isRestartable()).isTrue();
 
             Path file = Files.writeString(directory.resolve("input.csv"), CSV);
-            var parameters = new JobParametersBuilder().addString("inputFile", file.toString())
+            JobParameters parameters = new JobParametersBuilder().addString("inputFile", file.toString())
                     .addLong("LOGGED_IN_USER", 42L).toJobParameters();
-            var execution = context.getBean(JobOperator.class)
+            JobExecution execution = context.getBean(JobOperator.class)
                     .start(context.getBean(CoinBatchConfiguration.JOB_NAME, Job.class), parameters);
             assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
             assertThat(execution.getStepExecutions()).singleElement().satisfies(step -> {
@@ -73,8 +75,8 @@ class CoinUploadJobIntegrationTest {
                 assertThat(step.getReadCount()).isEqualTo(1);
                 assertThat(step.getWriteCount()).isEqualTo(1);
             });
-            var processor = context.getBean(CoinRecordProcessor.class);
-            var step = ArgumentCaptor.forClass(StepExecution.class);
+            CoinRecordProcessor processor = context.getBean(CoinRecordProcessor.class);
+            ArgumentCaptor<StepExecution> step = ArgumentCaptor.forClass(StepExecution.class);
             verify(processor).beforeStep(step.capture());
             assertThat(step.getValue().getJobParameters().getLong("LOGGED_IN_USER")).isEqualTo(42L);
             verify(processor).process(any());
@@ -88,20 +90,20 @@ class CoinUploadJobIntegrationTest {
 
     @Test
     void hostLauncherUsesOwnerRepositoriesUniqueExecutionsAndDoesNotCloseHostDataSource() throws Exception {
-        var source = database();
+        EmbeddedDatabase source = database();
         try {
-            var factory = mock(UserPortfolioRepositoryFactory.class);
-            var brokers = mock(MutualFundBrokerAccountRepository.class);
-            var funds = mock(MutualFundRepository.class);
-            var transactions = mock(MutualFundTxnRepository.class);
+            UserPortfolioRepositoryFactory factory = mock(UserPortfolioRepositoryFactory.class);
+            MutualFundBrokerAccountRepository brokers = mock(MutualFundBrokerAccountRepository.class);
+            MutualFundRepository funds = mock(MutualFundRepository.class);
+            MutualFundTxnRepository transactions = mock(MutualFundTxnRepository.class);
             when(factory.brokers(42L)).thenReturn(brokers);
             when(factory.funds(42L)).thenReturn(funds);
             when(factory.transactions(42L)).thenReturn(transactions);
             CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY));
             Path file = Files.writeString(directory.resolve("input.csv"), CSV);
-            var first = launcher.runFile(file, 42L);
+            JobExecution first = launcher.runFile(file, 42L);
             Path retry = Files.writeString(directory.resolve("new-staged.csv"), CSV);
-            var second = launcher.runFile(retry, "input.csv", 42L);
+            JobExecution second = launcher.runFile(retry, "input.csv", 42L);
 
             // A missing account is rejected; launching must not imply an import succeeded.
             assertThat(first.getStatus()).isEqualTo(BatchStatus.FAILED);
@@ -127,8 +129,8 @@ class CoinUploadJobIntegrationTest {
 
     @Test
     void rejectsInvalidOwnerOrMissingFileBeforeOpeningAnImportContext() {
-        var source = mock(DataSource.class);
-        var factory = mock(UserPortfolioRepositoryFactory.class);
+        DataSource source = mock(DataSource.class);
+        UserPortfolioRepositoryFactory factory = mock(UserPortfolioRepositoryFactory.class);
         CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY));
         assertThatThrownBy(() -> launcher.runFile(directory, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> launcher.runFile(directory.resolve("missing.csv"), 42))
@@ -149,7 +151,7 @@ class CoinUploadJobIntegrationTest {
         }
         @Bean MutualFundTxnRepository transactions() { return mock(MutualFundTxnRepository.class); }
         @Bean CoinRecordProcessor coinRecordProcessor() throws Exception {
-            var processor = mock(CoinRecordProcessor.class);
+            CoinRecordProcessor processor = mock(CoinRecordProcessor.class);
             when(processor.process(any())).thenReturn(List.of(new MutualFundTxnOutbound()));
             return processor;
         }

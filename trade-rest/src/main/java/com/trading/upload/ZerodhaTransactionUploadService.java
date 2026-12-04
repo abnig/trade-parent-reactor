@@ -11,6 +11,7 @@ import java.util.concurrent.Semaphore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.batch.core.BatchStatus;
+import org.springframework.batch.core.job.JobExecution;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -59,7 +60,7 @@ public class ZerodhaTransactionUploadService {
             // Never resolve the client filename into a server path.
             stagedFile = Files.createTempFile(stagingDirectory, "coin-", ".csv");
             copyBounded(file, stagedFile);
-            var execution = jobService.runFile(stagedFile, filename, ownerUserId);
+            JobExecution execution = jobService.runFile(stagedFile, filename, ownerUserId);
             if (execution.getStatus() != BatchStatus.COMPLETED)
                 throw failure(HttpStatus.INTERNAL_SERVER_ERROR, "The Coin upload job did not complete.");
         } catch (CoinUploadConflictException exception) {

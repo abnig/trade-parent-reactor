@@ -1,5 +1,8 @@
 package com.trading.analytics;
 
+import com.trading.model.result.PortfolioAnalytics;
+import com.trading.model.result.PortfolioAnalytics.BrokerAccount;
+import com.trading.model.result.PortfolioAnalytics.Fund;
 import com.trading.repository.AnalyticsRepository;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -11,10 +14,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -49,7 +55,7 @@ class PortfolioAnalyticsTest {
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
-        var hash = new BCryptPasswordEncoder(4).encode("analytics-test-password");
+        String hash = new BCryptPasswordEncoder(4).encode("analytics-test-password");
         for (String name : List.of("alice", "bob", "empty")) {
             jdbc.update("INSERT INTO users(username,email,password) VALUES(?,?,?)", name, name + "@example.com", hash);
         }
@@ -93,9 +99,9 @@ class PortfolioAnalyticsTest {
                 fund, java.sql.Timestamp.valueOf(date), new BigDecimal(amount));
     }
     private MockHttpSession login(String name) throws Exception {
-        var session = new MockHttpSession();
-        var response = mvc.perform(get("/api/auth/csrf").session(session)).andReturn().getResponse();
-        var token = json.readTree(response.getContentAsString());
+        MockHttpSession session = new MockHttpSession();
+        MockHttpServletResponse response = mvc.perform(get("/api/auth/csrf").session(session)).andReturn().getResponse();
+        JsonNode token = json.readTree(response.getContentAsString());
         mvc.perform(post("/api/auth/login").session(session).header(token.get("headerName").asString(), token.get("token").asString())
                 .param("username", name).param("password", "analytics-test-password")).andExpect(status().isNoContent());
         return session;
@@ -106,7 +112,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void aggregatesFullOpeningHistoryAndLatestSnapshotsWithoutJoinMultiplication() {
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         assertEquals(TO, result.asOfDate());
         assertEquals(2, result.fundCount());
         assertEquals(2, result.valuedFundCount());
@@ -116,7 +122,7 @@ class PortfolioAnalyticsTest {
         amount("350", result.totalBought());
         amount("130", result.gainLoss());
         amount("48.148148", result.returnPercentage());
-        var first = result.funds().getFirst();
+        Fund first = result.funds().getFirst();
         amount("120", first.totalInvested());
         amount("150", first.totalValue());
         amount("30", first.gainLoss());
@@ -129,7 +135,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void brokerAccountsAndFundsRemainDistinctWhenNamesMatch() {
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         assertEquals(2, result.brokerAccounts().size());
         assertNotEquals(result.funds().getFirst().mutualFundId(), result.funds().getLast().mutualFundId());
         amount("150", result.brokerAccounts().getFirst().totalValue());
@@ -142,11 +148,11 @@ class PortfolioAnalyticsTest {
     @Test void fundsWithoutTransactionsRemainVisibleAndSharedBrokerBalancesAreSummed() {
         jdbc.update("INSERT INTO mutual_fund(broker_account_id,mutual_fund_name) VALUES(1,'Untraded')");
         value(5, "2026-02-20 00:00:00", "50");
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         assertEquals(3, result.fundCount());
         amount("450", result.totalValue());
         amount("270", result.totalInvested());
-        var broker = result.brokerAccounts().getFirst();
+        BrokerAccount broker = result.brokerAccounts().getFirst();
         assertEquals(2, broker.fundCount());
         assertEquals(2, broker.valuedFundCount());
         amount("200", broker.totalValue());
@@ -159,7 +165,7 @@ class PortfolioAnalyticsTest {
     @Test void missingValuationsKeepKnownValuesButDoNotPretendPortfolioTotalsAreComplete() {
         jdbc.update("INSERT INTO mutual_fund(broker_account_id,mutual_fund_name) VALUES(1,'Unvalued')");
         transaction(5, "2026-01-01 00:00:00", "10", "BUY");
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         assertEquals(3, result.fundCount());
         assertEquals(2, result.valuedFundCount());
         amount("400", result.knownValueTotal());
@@ -168,7 +174,7 @@ class PortfolioAnalyticsTest {
         assertNull(result.gainLoss());
         assertNull(result.returnPercentage());
         assertTrue(result.funds().stream().allMatch(fund -> fund.allocationPercentage() == null));
-        var missing = result.funds().getLast();
+        Fund missing = result.funds().getLast();
         assertNull(missing.totalValue());
         assertNull(missing.valueAsOfDate());
         assertNull(missing.gainLoss());
@@ -180,7 +186,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void emptyTransactionRangesCarryInvestmentButDoNotReuseSnapshotsOutsideTheRange() {
-        var result = repository.findPortfolio(1, LocalDate.of(2026, 3, 2), LocalDate.of(2026, 3, 31));
+        PortfolioAnalytics result = repository.findPortfolio(1, LocalDate.of(2026, 3, 2), LocalDate.of(2026, 3, 31));
         amount("1269", result.totalInvested());
         assertNull(result.totalValue());
         assertEquals(0, result.valuedFundCount());
@@ -188,7 +194,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void absentBoundsUseFullRecordedHistoryAndOwnerScopedLatestDate() {
-        var result = repository.findPortfolio(1, null, null);
+        PortfolioAnalytics result = repository.findPortfolio(1, null, null);
         amount("1250", result.totalValue());
         amount("1269", result.totalInvested());
         assertEquals(LocalDate.of(2026, 3, 1), result.asOfDate());
@@ -201,7 +207,7 @@ class PortfolioAnalyticsTest {
     @Test void zeroAndNegativeNetInvestmentDoNotProducePercentageReturns() {
         transaction(1, "2026-02-28 23:59:59", "120", "SELL");
         transaction(2, "2026-02-28 23:59:59", "160", "SELL");
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         amount("0", result.funds().getFirst().totalInvested());
         amount("-10", result.funds().getLast().totalInvested());
         assertNull(result.funds().getFirst().returnPercentage());
@@ -213,7 +219,7 @@ class PortfolioAnalyticsTest {
     @Test void valuesWithoutPurchasesHaveNoContributionShareAndZeroValuesHaveNoAllocation() {
         jdbc.update("DELETE FROM mutual_fund_txn WHERE mutual_fund_id IN (1,2)");
         jdbc.update("UPDATE mutual_fund_value SET total_value=0 WHERE mutual_fund_id IN (1,2)");
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         amount("0", result.totalValue());
         amount("0", result.totalInvested());
         assertTrue(result.funds().stream().allMatch(fund -> fund.allocationPercentage() == null && fund.contributionPercentage() == null));
@@ -221,7 +227,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void emptyOwnersHaveEmptyCollectionsAndZeroTotals() {
-        var result = repository.findPortfolio(3, null, null);
+        PortfolioAnalytics result = repository.findPortfolio(3, null, null);
         assertEquals(0, result.fundCount());
         assertTrue(result.funds().isEmpty());
         assertTrue(result.brokerAccounts().isEmpty());
@@ -240,7 +246,7 @@ class PortfolioAnalyticsTest {
         transaction(3, "2026-02-01 00:00:00", "100", "UNKNOWN");
         amount("400", repository.findPortfolio(1, FROM, TO).totalValue());
         transaction(1, "2026-02-01 00:00:00", "100", "UNKNOWN");
-        var exception = assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class,
+        InvalidDataAccessApiUsageException exception = assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class,
                 () -> repository.findPortfolio(1, FROM, TO));
         assertInstanceOf(IllegalStateException.class, exception.getMostSpecificCause());
         assertEquals("Portfolio history contains an invalid transaction type.", exception.getMostSpecificCause().getMessage());
@@ -249,7 +255,7 @@ class PortfolioAnalyticsTest {
     @Test void negativeValuesAndPurchasesDoNotProduceMisleadingAllocationShares() {
         value(1, "2026-02-28 12:00:00", "-10");
         transaction(1, "2026-02-01 00:00:00", "-200", "BUY");
-        var result = repository.findPortfolio(1, FROM, TO);
+        PortfolioAnalytics result = repository.findPortfolio(1, FROM, TO);
         assertTrue(result.funds().stream().allMatch(fund -> fund.allocationPercentage() == null && fund.contributionPercentage() == null));
         assertTrue(result.brokerAccounts().stream().allMatch(broker -> broker.allocationPercentage() == null));
     }
@@ -267,7 +273,7 @@ class PortfolioAnalyticsTest {
     }
 
     @Test void endpointRejectsInvalidDatesRangesAndOwnershipOverrides() throws Exception {
-        var session = login("alice");
+        MockHttpSession session = login("alice");
         for (String date : List.of("2026-02-30", "2026-13-01", "0000-01-01", "bad", "2026-01-01T12:00:00", "10000-01-01")) {
             mvc.perform(get(PATH).session(session).param("fromDate", date)).andExpect(status().isBadRequest());
             mvc.perform(get(PATH).session(session).param("toDate", date)).andExpect(status().isBadRequest());

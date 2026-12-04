@@ -62,7 +62,7 @@ class PaginationControllerTest {
     @Test
     void paginatesBrokerAccounts() throws Exception {
         PageRequest request = new PageRequest(1, 2);
-        var account = new MutualFundBrokerAccount();
+        MutualFundBrokerAccount account = new MutualFundBrokerAccount();
         account.setId(7L);
         account.setBrokerName("Broker");
         when(brokerAccountRepository.findAll(request)).thenReturn(List.of(account));

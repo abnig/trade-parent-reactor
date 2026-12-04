@@ -107,7 +107,7 @@ class MutualFundValueControllerTest {
 
     @Test
     void formatsDatesAcrossReadEndpoints() throws Exception {
-        var value = new MutualFundValue(7L, 1L, BigDecimal.TEN, LocalDateTime.of(2026, 9, 9, 23, 30));
+        MutualFundValue value = new MutualFundValue(7L, 1L, BigDecimal.TEN, LocalDateTime.of(2026, 9, 9, 23, 30));
         when(repository.findById(7L)).thenReturn(value);
         when(repository.findAll(any())).thenReturn(List.of(value));
         when(repository.findByMutualFundId(org.mockito.ArgumentMatchers.eq(1L), any())).thenReturn(List.of(value));

@@ -18,8 +18,8 @@ public class CoinRecordWriter implements ItemWriter<List<BaseOutbound>> {
 
     @Override
     public void write(Chunk<? extends List<BaseOutbound>> chunk) throws Exception {
-        var outboundItems = new Chunk<BaseOutbound>();
-        for (var outputs : chunk) {
+        Chunk<BaseOutbound> outboundItems = new Chunk<BaseOutbound>();
+        for (List<BaseOutbound> outputs : chunk) {
             for (BaseOutbound output : outputs) outboundItems.add(output);
         }
         delegate.write(outboundItems);

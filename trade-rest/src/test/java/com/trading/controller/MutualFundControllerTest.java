@@ -16,6 +16,7 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.trading.exception.GlobalExceptionHandler;
 import com.trading.model.MutualFund;
@@ -41,7 +42,7 @@ class MutualFundControllerTest {
             return fund;
         });
         when(repository.update(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        for (var request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
+        for (MockHttpServletRequestBuilder request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
             mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().is2xxSuccessful())
                     .andExpect(jsonPath("$.mutualFundId", is(10)))
@@ -49,7 +50,7 @@ class MutualFundControllerTest {
                     .andExpect(jsonPath("$.plan", is("Direct Growth")))
                     .andExpect(jsonPath("$.folioNumber", is("00001234/05")));
         }
-        var fund = new MutualFund(10L, 5L, "Index Fund", null, null);
+        MutualFund fund = new MutualFund(10L, 5L, "Index Fund", null, null);
         fund.setIsin("INF123456789");
         fund.setPlan("Direct Growth");
         fund.setFolioNumber("00001234/05");
@@ -71,7 +72,7 @@ class MutualFundControllerTest {
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(repository.update(any())).thenAnswer(invocation -> invocation.getArgument(0));
         for (String isin : java.util.List.of("N/A", "short", "longer-than-twelve-characters", "")) {
-            for (var request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
+            for (MockHttpServletRequestBuilder request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
                 mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"brokerAccountId\":5,\"mutualFundName\":\"Fund\",\"isin\":\"" + isin + "\"}"))
                         .andExpect(status().is2xxSuccessful())
@@ -79,7 +80,7 @@ class MutualFundControllerTest {
             }
         }
         for (String field : java.util.List.of("plan", "folioNumber")) {
-            for (var request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
+            for (MockHttpServletRequestBuilder request : java.util.List.of(post("/api/mutual-funds"), put("/api/mutual-funds/10"))) {
                 mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON)
                                 .content("{\"brokerAccountId\":5,\"mutualFundName\":\"Fund\",\"" + field + "\":\"N/A\"}"))
                         .andExpect(status().is2xxSuccessful())

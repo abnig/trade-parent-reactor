@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.batch.infrastructure.item.Chunk;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.mock.web.MockMultipartFile;
@@ -43,6 +45,7 @@ import com.trading.exception.GlobalExceptionHandler;
 import com.trading.model.LoginAccount;
 import com.trading.model.MutualFund;
 import com.trading.model.MutualFundBrokerAccount;
+import com.trading.model.MutualFundTxn;
 import com.trading.model.enums.TransactionType;
 import com.trading.repository.PageRequest;
 import com.trading.repository.impl.JdbcUserPortfolioRepositoryFactory;
@@ -62,17 +65,17 @@ class PostgresCoinPersistenceIntegrationTest {
 
     @BeforeEach
     void setup() {
-        var source = PostgresTestDatabase.dataSource("coin_upload_test");
+        DriverManagerDataSource source = PostgresTestDatabase.dataSource("coin_upload_test");
         jdbc = new JdbcTemplate(source);
         jdbc.execute("DROP SCHEMA public CASCADE");
         jdbc.execute("CREATE SCHEMA public");
         // Real migrations for Batch metadata and every portfolio column/constraint used here.
-        var scripts = List.of("V2__spring_batch_schema.sql", "V3__application_schema.sql", "V5__create_app_user.sql",
+        List<String> scripts = List.of("V2__spring_batch_schema.sql", "V3__application_schema.sql", "V5__create_app_user.sql",
                 "V6__portfolio_ownership.sql", "V9__mutual_fund_orders.sql", "V10__move_folio_to_mutual_fund.sql",
                 "V11__move_order_metadata_to_transactions.sql", "V12__unique_broker_account_per_owner.sql",
                 "V13__relax_mutual_fund_isin_length.sql", "V17__upstox_historical_candles.sql",
                 "V18__upstox_historical_candle_id.sql", "V19__mutual_fund_candle_references.sql");
-        var populator = new ResourceDatabasePopulator();
+        ResourceDatabasePopulator populator = new ResourceDatabasePopulator();
         scripts.forEach(name -> populator.addScript(new ClassPathResource("db/migration/" + name)));
         populator.execute(source);
         org.flywaydb.core.Flyway.configure().dataSource(source).locations("classpath:db/migration")
@@ -91,7 +94,7 @@ class PostgresCoinPersistenceIntegrationTest {
                 new com.trading.controller.MutualFundValueController(repositories.values(42),
                         new MutualFundReferenceValidator(repositories.brokers(42), repositories.funds(42)), candles))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
-        var principal = new AccountPrincipal(new LoginAccount(42L, "synthetic-owner", "unused",
+        AccountPrincipal principal = new AccountPrincipal(new LoginAccount(42L, "synthetic-owner", "unused",
                 true, true, true, true, Set.of("ROLE_USER")));
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
@@ -166,9 +169,9 @@ class PostgresCoinPersistenceIntegrationTest {
     void multipartUploadPersistsBuyAndSellWithExactFactsForTheSessionOwner() throws Exception {
         String csv = row(1) + row(2).replace(",BUY,", ",SELL,");
         upload(csv, 204);
-        var rows = repositories.transactions(42).findByMutualFundId(ownedFund, new PageRequest(0, 100));
+        List<MutualFundTxn> rows = repositories.transactions(42).findByMutualFundId(ownedFund, new PageRequest(0, 100));
         assertThat(rows).hasSize(3);
-        var buy = rows.stream().filter(txn -> "00001".equals(txn.getExchangeOrderId())).findFirst().orElseThrow();
+        MutualFundTxn buy = rows.stream().filter(txn -> "00001".equals(txn.getExchangeOrderId())).findFirst().orElseThrow();
         assertThat(buy.getMutualFundTxnId()).isPositive();
         assertThat(buy.getMutualFundId()).isEqualTo(ownedFund);
         assertThat(buy.getTransactionType()).isEqualTo(TransactionType.BUY);
@@ -322,7 +325,7 @@ class PostgresCoinPersistenceIntegrationTest {
     @Test
     void realWriterAndRepositoryRejectForgedForeignFundIdsAndRollBackPriorWrites() {
         CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(repositories.transactions(42), candles);
-        var transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
+        TransactionTemplate transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> writer.write(new Chunk<>(
                 transaction(ownedFund, "valid"), transaction(foreignFund, "forged")))))
                 .hasMessage("COIN_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
@@ -370,7 +373,7 @@ class PostgresCoinPersistenceIntegrationTest {
     @Test
     void theSameFilenameIsIndependentForEachAuthenticatedOwner() throws Exception {
         upload(row(1), 204);
-        var principal = new AccountPrincipal(new LoginAccount(43L, "synthetic-other", "unused",
+        AccountPrincipal principal = new AccountPrincipal(new LoginAccount(43L, "synthetic-other", "unused",
                 true, true, true, true, Set.of("ROLE_USER")));
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
@@ -401,18 +404,18 @@ class PostgresCoinPersistenceIntegrationTest {
     private void upload(String filename, String csv, int expectedStatus) throws Exception {
         String header = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"
                 + "folio_number,amount,units,nav,status,exchange_order_id,remarks,tag\n";
-        var file = new MockMultipartFile("file", filename, "text/csv", (header + csv).getBytes(StandardCharsets.UTF_8));
+        MockMultipartFile file = new MockMultipartFile("file", filename, "text/csv", (header + csv).getBytes(StandardCharsets.UTF_8));
         mvc.perform(multipart("/api/mutual-fund-txns/zerodha-upload").file(file)
                         .param("ownerUserId", "43").param("LOGGED_IN_USER", "43"))
                 .andExpect(status().is(expectedStatus));
     }
 
     private long createFund(long owner, String client, String isin) {
-        var account = new MutualFundBrokerAccount();
+        MutualFundBrokerAccount account = new MutualFundBrokerAccount();
         account.setBrokerName("Zerodha Coin");
         account.setAccountId(client);
         repositories.brokers(owner).save(account);
-        var fund = new MutualFund();
+        MutualFund fund = new MutualFund();
         fund.setBrokerAccountId(account.getId());
         fund.setMutualFundName("Synthetic fund");
         fund.setIsin(isin);
@@ -438,7 +441,7 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     private void assertStagingRemoved() throws Exception {
-        try (var files = Files.list(directory)) { assertThat(files).isEmpty(); }
+        try (Stream<Path> files = Files.list(directory)) { assertThat(files).isEmpty(); }
         for (String path : jdbc.queryForList("SELECT parameter_value FROM batch_job_execution_params WHERE parameter_name='inputFile'", String.class)) {
             assertThat(Path.of(path)).doesNotExist();
         }
@@ -449,7 +452,7 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     private static MutualFundTxnOutbound transaction(long fund, String order) {
-        var txn = new MutualFundTxnOutbound();
+        MutualFundTxnOutbound txn = new MutualFundTxnOutbound();
         txn.setMutualFundId(fund);
         txn.setTransactionType(TransactionType.BUY);
         txn.setTxnDate(LocalDateTime.of(2026, 11, 29, 10, 0));

@@ -76,6 +76,12 @@ candles remain gaps. See the [history contract](project-understanding/CONTRACTS_
 Source and test compilation passed; feature tests have not been executed at the
 user's request. No database/schema change is introduced by the chart.
 
+The 4 December source review replaced all 311 Java inferred local declarations
+with explicit types across 48 application/test files. Source scans found no
+remaining `var` keyword in Java or JavaScript sources. All nine Maven projects
+compiled, including test sources; test execution remains with the user. See
+[review and verification](project-understanding/VERIFICATION.md#explicit-java-types-and-source-review--4-december-2026).
+
 ## Reading map
 
 | Topic | Canonical reference |

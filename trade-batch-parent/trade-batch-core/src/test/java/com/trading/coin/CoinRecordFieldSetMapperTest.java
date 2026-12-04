@@ -16,6 +16,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.batch.infrastructure.item.file.transform.DefaultFieldSet;
 import org.springframework.validation.BindException;
 
+import com.trading.coin.batch.model.inbound.CoinRecord;
 import com.trading.coin.batch.reader.mapper.CoinRecordFieldSetMapper;
 
 class CoinRecordFieldSetMapperTest {
@@ -27,7 +28,7 @@ class CoinRecordFieldSetMapperTest {
 
     @Test
     void mapsAllFieldsWithoutLosingIdentifierTextDecimalPrecisionOrMetadata() throws Exception {
-        var record = mapper.mapFieldSet(new DefaultFieldSet(values(), NAMES));
+        CoinRecord record = mapper.mapFieldSet(new DefaultFieldSet(values(), NAMES));
         assertThat(record.getClientId()).isEqualTo("000123");
         assertThat(record.getIsin()).isEqualTo("N/A");
         assertThat(record.getSchemeName()).isEqualTo("Example Fund");
@@ -54,7 +55,7 @@ class CoinRecordFieldSetMapperTest {
         fields[index("orderedAt")] = "03:55 PM";
         fields[index("amount")] = "\t";
         fields[index("remarks")] = "  ";
-        var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
+        CoinRecord record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
         assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 1));
         assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
         assertThat(record.getAmount()).isNull();
@@ -73,7 +74,7 @@ class CoinRecordFieldSetMapperTest {
         fields[index("units")] = " -1.25 ";
         fields[index("transactionMode")] = " unknown mode ";
         fields[index("status")] = "unrecognised status";
-        var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
+        CoinRecord record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
         assertThat(record.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 1));
         assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(15, 55));
         assertThat(record.getAmount()).isEqualTo(new BigDecimal("0.00"));
@@ -87,7 +88,7 @@ class CoinRecordFieldSetMapperTest {
     void convertsTwelveHourTimesIncludingMidnightAndNoon(String value, int hour, int minute) throws Exception {
         String[] fields = values();
         fields[index("orderedAt")] = value;
-        var record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
+        CoinRecord record = mapper.mapFieldSet(new DefaultFieldSet(fields, NAMES));
         assertThat(record.getOrderedAt()).isEqualTo(LocalTime.of(hour, minute));
     }
 
