@@ -43,6 +43,12 @@ class MutualFundTxnControllerTest {
     @MockitoBean
     private com.trading.repository.market.MutualFundCandleService candles;
 
+    @org.junit.jupiter.api.BeforeEach
+    void configureOptionalCandles() {
+        org.mockito.Mockito.lenient().when(candles.resolveCandleIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.trading.model.result.BenchmarkCandleIds.EMPTY);
+    }
+
     @Test void metadataRoundTripsThroughCreateUpdateAndAllReadEndpoints() throws Exception {
         var timestamp = LocalDateTime.of(2026, 1, 15, 0, 0);
         var txn = new MutualFundTxn(7L, 1L, BigDecimal.TEN, BigDecimal.ONE,

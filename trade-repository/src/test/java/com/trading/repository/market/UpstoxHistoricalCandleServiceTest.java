@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.List;
@@ -21,6 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -60,7 +62,8 @@ class UpstoxHistoricalCandleServiceTest {
     }
 
     private UpstoxHistoricalCandleService service(String json, int status) {
-        return service(json, status, TOKEN, "BSE_INDEX|SENSEX", "days", 1, "2026-12-01T19:00:00Z");
+        return service(json, status, TOKEN, UpstoxHistoricalCandleService.DEFAULT_INSTRUMENT_KEY,
+                "days", 1, "2026-12-01T19:00:00Z");
     }
 
     @Test
@@ -80,7 +83,7 @@ class UpstoxHistoricalCandleServiceTest {
 
         assertThat(request.get().method()).isEqualTo("GET");
         assertThat(request.get().urlString()).isEqualTo(
-                "https://api.upstox.com/v3/historical-candle/BSE_INDEX%7CSENSEX/days/1/2026-12-02/2026-12-01");
+                "https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/days/1/2026-12-02/2026-12-01");
         assertThat(request.get().header("Accept")).isEqualTo("application/json");
         assertThat(request.get().header("Authorization")).isEqualTo("Bearer " + TOKEN);
         assertThat(response.getStatus()).isEqualTo(GetHistoricalCandleResponse.StatusEnum.SUCCESS);
@@ -90,7 +93,38 @@ class UpstoxHistoricalCandleServiceTest {
                 new BigDecimal("84897.32"), new BigDecimal("84982.23"),
                 new BigDecimal("84231.87"), new BigDecimal("84483.08"),
                 BigDecimal.ZERO, BigDecimal.ZERO);
-        verify(repository).saveCandles("BSE_INDEX|SENSEX", "days", 1, response.getData().getCandles());
+        verify(repository).saveCandles("NSE_INDEX|Nifty 50", "days", 1, response.getData().getCandles());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NSE_INDEX|Nifty 50", "NSE_INDEX%7CNifty%2050", "NSE_INDEX%7cNifty%2050"})
+    void fetchesAndPersistsRequestedInstrumentWithoutChangingConfiguredDefault(String instrument) {
+        UpstoxHistoricalCandleService service = service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX",
+                "minutes", 5, "2026-12-01T19:00:00Z");
+        GetHistoricalCandleResponse response = service.fetchHistoricalCandles(instrument);
+        assertThat(request.get().urlString()).isEqualTo(
+                "https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/minutes/5/2026-12-02/2026-12-01");
+        verify(repository).saveCandles("NSE_INDEX|Nifty 50", "minutes", 5, response.getData().getCandles());
+
+        service.fetchHistoricalCandles();
+        assertThat(request.get().urlString()).contains("/BSE_INDEX%7CSENSEX/minutes/5/");
+        verify(repository).saveCandles("BSE_INDEX|SENSEX", "minutes", 5, response.getData().getCandles());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NSE_INDEX|Nifty 50", "NSE_INDEX%7CNifty%2050"})
+    void resolvesDailyIdForRequestedInstrument(String instrument) {
+        LocalDate date = LocalDate.of(2020, 2, 3);
+        org.mockito.Mockito.when(repository.findDailyCandleId("NSE_INDEX|Nifty 50", date)).thenReturn(42L);
+        UpstoxHistoricalCandleService service = service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX",
+                "minutes", 5, "2026-12-01T19:00:00Z");
+
+        assertThat(service.fetchDailyCandleId(instrument, date)).isEqualTo(42L);
+        assertThat(request.get().urlString()).isEqualTo(
+                "https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/days/1/2020-02-03/2020-02-03");
+        verify(repository).saveCandles(org.mockito.ArgumentMatchers.eq("NSE_INDEX|Nifty 50"),
+                org.mockito.ArgumentMatchers.eq("days"), org.mockito.ArgumentMatchers.eq(1), anyList());
+        verify(repository).findDailyCandleId("NSE_INDEX|Nifty 50", date);
     }
 
     @ParameterizedTest
@@ -178,20 +212,36 @@ class UpstoxHistoricalCandleServiceTest {
     }
 
     @Test
-    void rejectsEncodedInstrumentKeysAndInvalidIntervals() {
-        assertThatThrownBy(() -> service(SAMPLE, 200, TOKEN, "BSE_INDEX%7CSENSEX", "days", 1,
-                "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class);
+    void rejectsInvalidIntervals() {
         assertThatThrownBy(() -> service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX", "days", 2,
                 "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service(SAMPLE, 200, TOKEN, "BSE_INDEX|SENSEX", "hours", 0,
                 "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class);
     }
 
-    @Test
-    void passesConfiguredInstrumentAndIntervalToPersistence() {
-        GetHistoricalCandleResponse response = service(SAMPLE, 200, TOKEN, "NSE_INDEX|Nifty 50",
+    @ParameterizedTest
+    @ValueSource(strings = {"NSE_INDEX|Nifty 50", "NSE_INDEX%7CNifty%2050"})
+    void passesConfiguredInstrumentAndIntervalToPersistence(String instrument) {
+        GetHistoricalCandleResponse response = service(SAMPLE, 200, TOKEN, instrument,
                 "minutes", 5, "2026-12-01T19:00:00Z").fetchHistoricalCandles();
+        assertThat(request.get().urlString()).contains("/NSE_INDEX%7CNifty%2050/minutes/5/");
         verify(repository).saveCandles("NSE_INDEX|Nifty 50", "minutes", 5, response.getData().getCandles());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "Nifty 50", "NSE_INDEX|", "|Nifty 50", "NSE_INDEX| |Nifty 50",
+            "NSE_INDEX%7", "NSE_INDEX%ZZNifty%2050", "NSE_INDEX%257CNifty%252050"})
+    void rejectsInvalidConfiguredAndRequestedKeysBeforeHttpOrPersistence(String instrument) {
+        assertThatThrownBy(() -> service(SAMPLE, 200, TOKEN, instrument, "days", 1,
+                "2026-12-01T19:00:00Z")).isInstanceOf(IllegalArgumentException.class).hasNoCause();
+        UpstoxHistoricalCandleService service = service(SAMPLE, 200);
+        assertThatThrownBy(() -> service.fetchHistoricalCandles(instrument))
+                .isInstanceOf(IllegalArgumentException.class).hasNoCause();
+        assertThatThrownBy(() -> service.fetchDailyCandleId(instrument, LocalDate.of(2020, 2, 3)))
+                .isInstanceOf(IllegalArgumentException.class).hasNoCause();
+        assertThat(request.get()).isNull();
+        verifyNoInteractions(repository);
     }
 
     @ParameterizedTest

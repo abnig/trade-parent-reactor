@@ -1,7 +1,7 @@
 # Data model and schema evidence
 
 Source baseline: `719606a`, reconciled 16 November 2026. The historical intended schema is
-**V1–V15**; V16 retirement and V17 shared candles and V18 identity key are described below; running databases were not inspected in this task. The retained catalog
+**V1–V15**; V16 retirement, V17 shared candles, V18 identity and V19/V20 benchmark references are described below; running databases were not inspected in this task. The retained catalog
 snapshot below is dated **7 October 2026** and covers V1–V13-era structures.
 [Migration guidance](../../trade-repository/src/main/resources/db/migration/README.md)
 owns deployment procedure; [Contracts](CONTRACTS_AND_UI.md) owns request/response shapes.
@@ -16,7 +16,7 @@ by all users: no owner, user, broker account or portfolio foreign key is present
 | Column | PostgreSQL type | Source |
 |---|---|---|
 | `candle_id` | `BIGINT GENERATED ALWAYS AS IDENTITY` | V18 database-generated primary key |
-| `instrument_key` | `TEXT` | Service request configuration, e.g. `BSE_INDEX\|SENSEX` |
+| `instrument_key` | `TEXT` | Raw configured or per-call instrument key, e.g. `NSE_INDEX\|Nifty 50`; URL-encoded service inputs are decoded before persistence |
 | `candle_unit` | `TEXT` | Request `minutes`, `hours`, `days`, `weeks` or `months` |
 | `candle_interval` | `INTEGER` | Request interval; same supported ranges as the service |
 | `candle_time` | `TIMESTAMPTZ` | Array element 0, candle start timestamp |
@@ -55,14 +55,29 @@ configuration. Reconcile migration history before deployment; V1–V16 are uncha
 adds nullable `candle_id BIGINT` to `mutual_fund_txn` and `mutual_fund_value`.
 Both columns reference `upstox_historical_candle(candle_id)` with default NO ACTION
 on delete/update, and each has a nonunique index. Existing rows remain null;
-multiple transactions/valuations can reference one candle. Java models and JDBC repositories now map nullable `candleId`; manual creation
-and Coin imports populate it from the configured benchmark's exact daily candle.
-The transaction/value HTTP DTOs remain unchanged and do not accept a caller-selected
-candle ID. Failures/missing dates leave NULL. An explicit
-[backfill script](../CANDLE_BACKFILL_RUNBOOK.md) now fills existing NULL links by
-exact date; no automatic startup backfill occurs. Owner-scoped
-updates retain the link for the same date and clear it when the date changes. This is source
-schema evidence, not verification of an application database migration.
+multiple transactions/valuations can reference one candle. V20 below supersedes
+this single reference; V19 remains immutable historical migration evidence.
+
+## Separate benchmark references — 4 December 2026
+
+[V20](../../trade-repository/src/main/resources/db/migration/V20__separate_benchmark_candle_references.sql)
+renames `candle_id` to `sensex_candle_id` in both `mutual_fund_txn` and
+`mutual_fund_value`, retaining and renaming its foreign key/index, and adds nullable
+BIGINT `nifty50_candle_id` with its own foreign key/index. Both reference the
+unchanged `upstox_historical_candle.candle_id` and use default NO ACTION.
+These are unquoted PostgreSQL identifiers (equivalent to uppercase SQL spelling).
+
+Existing raw SENSEX references stay in the renamed column. Existing raw Nifty 50
+references move to the new column and leave SENSEX NULL. A guard refuses any
+existing reference to another instrument before schema changes, avoiding silent
+mislabeling/data loss. Unlinked rows remain null; no API fetching occurs in SQL.
+
+Models/JDBC now map both references; manual and CSV creation populate both using
+exact India-local dates. Each benchmark can fail independently. The HTTP DTOs do
+not expose these fields. Owner-scoped date changes clear both stale links.
+[Backfill](../CANDLE_BACKFILL_RUNBOOK.md) fills missing links independently and
+preserves existing links. V20 must precede the updated application, with old
+writers stopped for the rename. No application database migration was performed.
 
 ## Table retirement review — 2 December 2026
 
@@ -176,6 +191,9 @@ Portfolio FKs use default NO ACTION deletion/update behavior: a broker with fund
 | [V15](../../trade-repository/src/main/resources/db/migration/V15__remove_coin_row_and_period_tracking.sql) | Preserve identity snapshots/file counters; remove three row/period tables | Rejects noncontiguous legacy progress; does not drop orders or the two retained Coin tables |
 | [V16](../../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql) | Guarded retirement of empty unused Coin/order/chat tables | Rejects nonempty tables or external dependencies; see the dated review above |
 | [V17](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql) | Shared `upstox_historical_candle` table | No user/account dependency; exact prices, offset-aware timestamps and unique instrument/interval/time |
+| [V18](../../trade-repository/src/main/resources/db/migration/V18__upstox_historical_candle_id.sql) | Generated candle_id primary key | Retains the instrument/unit/interval/time unique key |
+| [V19](../../trade-repository/src/main/resources/db/migration/V19__mutual_fund_candle_references.sql) | Original nullable candle_id references on transactions and valuations | Superseded by V20; applied migration remains immutable |
+| [V20](../../trade-repository/src/main/resources/db/migration/V20__separate_benchmark_candle_references.sql) | Separate SENSEX/Nifty 50 references on transactions and valuations | Retains/moves existing known benchmark links; rejects other instruments; requires V19 |
 
 Migration execution evidence is dated in [Verification](VERIFICATION.md). Current tests cover selected migration paths; they do not establish a complete V1–V15 installation. Applied migrations remain immutable.
 
@@ -245,7 +263,8 @@ Schema: [V3__application_schema.sql](../../trade-repository/src/main/resources/d
 
 | Column | SQL type | Null/default/generation | Java property/type | JSON representation |
 |---|---|---|---|---|
-| `candle_id` | bigint | NULL; FK to candle_id, V19 | Long candleId | Not in transaction/value DTOs |
+| `sensex_candle_id` | bigint | NULL; FK to candle_id, renamed by V20 | Long sensexCandleId | Not in transaction/value DTOs |
+| `nifty50_candle_id` | bigint | NULL; FK to candle_id, V20 | Long nifty50CandleId | Not in transaction/value DTOs |
 | `mutual_fund_txn_id` | bigint | NN; identity ALWAYS | Long mutualFundTxnId | `mutualFundTxnId`: number |
 | `mutual_fund_id` | bigint | NN | Long mutualFundId | `mutualFundId`: number |
 | `amount` | numeric(18,2) | NN | BigDecimal amount | `amount`: number |
@@ -269,7 +288,8 @@ Schema: [V3__application_schema.sql](../../trade-repository/src/main/resources/d
 
 | Column | SQL type | Null/default/generation | Java property/type | JSON representation |
 |---|---|---|---|---|
-| `candle_id` | bigint | NULL; FK to candle_id, V19 | Long candleId | Not in transaction/value DTOs |
+| `sensex_candle_id` | bigint | NULL; FK to candle_id, renamed by V20 | Long sensexCandleId | Not in transaction/value DTOs |
+| `nifty50_candle_id` | bigint | NULL; FK to candle_id, V20 | Long nifty50CandleId | Not in transaction/value DTOs |
 | `val_id` | bigint | NN; identity ALWAYS | Long valId | `valId`: number |
 | `mutual_fund_id` | bigint | NN | Long mutualFundId | `mutualFundId`: number |
 | `total_value` | numeric(18,2) | NN | BigDecimal totalValue | `totalValue`: number |

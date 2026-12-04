@@ -99,14 +99,14 @@ Defaults are named constants; injected settings remain final after construction.
 | Setting | Default / source |
 |---|---|
 | `upstox.access-token` | External token; falls back to `UPSTOX_ACCESS_TOKEN` |
-| `upstox.historical.instrument-key` | `BSE_INDEX\|SENSEX` (raw pipe, not percent-encoded) |
+| `upstox.historical.instrument-key` | `NSE_INDEX\|Nifty 50` (since 4 December; raw or URL-encoded input) |
 | `upstox.historical.unit` | `days` |
 | `upstox.historical.interval` | `1` |
 
 Example non-secret application configuration:
 
 ```properties
-upstox.historical.instrument-key=BSE_INDEX|SENSEX
+upstox.historical.instrument-key=NSE_INDEX|Nifty 50
 upstox.historical.unit=days
 upstox.historical.interval=1
 ```
@@ -142,6 +142,8 @@ Usage from an injected service:
 ```java
 GetHistoricalCandleResponse response = upstoxHistoricalCandleService.fetchHistoricalCandles();
 List<List<Object>> candles = response.getData().getCandles();
+GetHistoricalCandleResponse selected = upstoxHistoricalCandleService.fetchHistoricalCandles("NSE_INDEX|Nifty 50");
+Long candleId = upstoxHistoricalCandleService.fetchDailyCandleId("NSE_INDEX|Nifty 50", LocalDate.of(2026, 12, 1));
 ```
 
 The service performs no scheduling and adds no REST/MCP endpoint.
@@ -189,31 +191,86 @@ saving nonempty responses; see [schema and date semantics](DATA_MODEL.md#shared-
 
 `MutualFundTxnController.create` and `MutualFundValueController.create` validate
 fund ownership, invoke
-[MutualFundCandleService.resolveCandleId](../../trade-repository/src/main/java/com/trading/repository/market/MutualFundCandleService.java)
-with the record's local date, and save the nullable ID through the owner-scoped
+[MutualFundCandleService.resolveCandleIds](../../trade-repository/src/main/java/com/trading/repository/market/MutualFundCandleService.java)
+with the record's local date, and save the two nullable IDs through the owner-scoped
 repository. `CoinRecordMutualFundTxnWriter` performs the same enrichment for CSV
 transactions; `CoinTransactionUploadJobService` passes the service into its isolated
 context. Each file's writer caches both found IDs and missing results per date.
 Filtered PROCESSING records never reach the writer.
 
-`UpstoxHistoricalCandleService.fetchDailyCandleId` requests the configured instrument
-(default SENSEX), days/1, with both request dates equal to the record date. The
+`MutualFundCandleService.resolveCandleIds` explicitly requests `BSE_INDEX|SENSEX`
+and `NSE_INDEX|Nifty 50` through `UpstoxHistoricalCandleService.fetchDailyCandleId`,
+always days/1 with both request dates equal to the record date. This dual
+enrichment is independent of the single-instrument service default. The
 existing no-argument API retains yesterday/today and configured interval behavior.
 `JdbcUpstoxHistoricalCandleRepository.findDailyCandleId` matches the exact India-local
 day by timestamp bounds and daily series. Zero or multiple matching rows return
 NULL; no previous-trading-day substitution occurs. A successful empty response may
 still resolve a previously stored exact-date candle.
 
-The optional service uses an explicit JDBC REQUIRES_NEW transaction, suspending
+The optional service uses an explicit JDBC REQUIRES_NEW transaction per benchmark, suspending
 Coin's JDBC file transaction. The candle writer uses an explicit JDBC transaction
 template rather than REST's default JPA manager. HTTP/response/SQL failures are
 caught outside the enrichment transaction and logged without provider/SQL details;
-financial persistence continues with NULL. Ordinary fund/transaction SQL failures
+financial persistence continues with NULL for the failed benchmark. A successful
+second benchmark remains available and linked. Ordinary fund/transaction SQL failures
 still propagate and retain whole-file rollback. Independently committed shared
 candles may remain after a failed file, but fund creation and transactions roll back.
 
 `MutualFundTxn`/`MutualFundValue` and both owner-scoped/global JDBC implementations
-map nullable candleId. HTTP DTOs remain unchanged. Owner-scoped updates keep an ID
-for the same date and clear it on a date change; they do not make another API call.
-V17–V19 must exist before these repository reads/writes. No migration deployment,
+map nullable sensexCandleId and nifty50CandleId. HTTP DTOs remain unchanged.
+Owner-scoped updates keep both IDs for the same date and clear both on a date
+change; they do not make another API call. V17–V20 must exist before these repository reads/writes. No migration deployment,
 credential changes, external API call or service restart is part of this change.
+
+## Parameterized candle instruments — 4 December 2026
+
+**C:** At `70821638b661270d6e27c1993b27469815310eb3` on `feature/batch-testing`
+plus this task's service/test/documentation changes,
+`UpstoxHistoricalCandleService.DEFAULT_INSTRUMENT_KEY` is now `NSE_INDEX|Nifty 50`.
+The ignored local property was also changed to Nifty 50; explicit external
+configuration still overrides the default. Existing no-argument historical
+fetches and `fetchDailyCandleId(LocalDate)` continue to use the configured key.
+The later dual-reference change below supersedes this default for manual/Coin
+enrichment and backfill: those paths explicitly fetch both benchmarks.
+
+New `fetchHistoricalCandles(String requestedInstrumentKey)` and
+`fetchDailyCandleId(String requestedInstrumentKey, LocalDate date)` overloads
+select an instrument for one call without changing the service's final default.
+Both configured and per-call keys accept raw or once-percent-encoded input.
+`normalizeInstrumentKey` decodes URI escaping before the SDK and JDBC calls,
+preserving literal plus characters, and rejects missing/blank keys, missing or
+multiple separators, malformed escapes and double-encoded keys before HTTP.
+
+The user explicitly confirmed storing `NSE_INDEX|Nifty 50` in the database.
+The SDK encodes it as `NSE_INDEX%7CNifty%2050` in the request URL. Persistence and
+daily-ID lookup use the same raw key, so the two input forms refresh the same
+natural-key rows and retain their `candle_id` values. SDK response types, configured
+interval behavior, exact India-local dates and transaction boundaries are unchanged.
+See [verification](VERIFICATION.md#parameterized-candle-instruments--4-december-2026).
+
+
+## Separate SENSEX and Nifty 50 references — 4 December 2026
+
+At `70821638b661270d6e27c1993b27469815310eb3` plus the uncommitted candle changes,
+the user required both benchmark links on each transaction and valuation.
+`MutualFundCandleService.resolveCandleIds` returns the immutable
+[BenchmarkCandleIds](../../trade-model/src/main/java/com/trading/model/result/BenchmarkCandleIds.java)
+result, containing independent nullable SENSEX/Nifty 50 IDs. This is an internal
+reference result; the Upstox service still returns SDK responses unchanged.
+
+Manual POST handlers stamp both fields after ownership validation. The Coin
+writer caches the pair, including either/both missing results, per date per file;
+PROCESSING rows are still filtered before enrichment. Each benchmark fetch/save
+uses a separate JDBC REQUIRES_NEW transaction, so HTTP, empty-data or SQL failure
+for one does not lose the other's candles or abort financial persistence.
+Shared candle data may survive later financial rollback as before.
+
+Both owner-scoped and global repositories insert/read both references. The
+standalone backfill fills missing references independently, preserves nonnull
+links, commits both financial-table updates for one date together, and reports
+a date unresolved if either table still has a missing benchmark link.
+See [V20 schema](DATA_MODEL.md#separate-benchmark-references--4-december-2026) and
+[backfill runbook](../CANDLE_BACKFILL_RUNBOOK.md). No module dependencies or HTTP
+payloads changed. The V20 column rename requires coordinated application/schema
+deployment; application Flyway remains disabled.

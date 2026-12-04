@@ -16,7 +16,7 @@ import com.trading.repository.MutualFundTxnRepository;
 class CoinRecordMutualFundTxnWriterTest {
     private final MutualFundTxnRepository transactions = mock(MutualFundTxnRepository.class);
     private final com.trading.repository.market.MutualFundCandleService candles =
-            mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null);
+            mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY);
     private final CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(transactions, candles);
 
     private MutualFundTxnOutbound transaction() {
@@ -28,19 +28,22 @@ class CoinRecordMutualFundTxnWriterTest {
     @Test
     void stampsCandleAndCachesLookupAcrossChunksIncludingMissingDates() {
         java.time.LocalDate date = java.time.LocalDate.of(2026, 12, 1);
-        when(candles.resolveCandleId(date)).thenReturn(19L);
+        when(candles.resolveCandleIds(date)).thenReturn(new com.trading.model.result.BenchmarkCandleIds(19L, 20L));
         MutualFundTxnOutbound first = transaction();
         MutualFundTxnOutbound second = transaction();
         writer.write(new Chunk<>(first));
         writer.write(new Chunk<>(second));
-        org.assertj.core.api.Assertions.assertThat(first.getCandleId()).isEqualTo(19L);
-        org.assertj.core.api.Assertions.assertThat(second.getCandleId()).isEqualTo(19L);
-        org.mockito.Mockito.verify(candles).resolveCandleId(date);
+        org.assertj.core.api.Assertions.assertThat(first.getSensexCandleId()).isEqualTo(19L);
+        org.assertj.core.api.Assertions.assertThat(second.getSensexCandleId()).isEqualTo(19L);
+        org.assertj.core.api.Assertions.assertThat(first.getNifty50CandleId()).isEqualTo(20L);
+        org.assertj.core.api.Assertions.assertThat(second.getNifty50CandleId()).isEqualTo(20L);
+        org.mockito.Mockito.verify(candles).resolveCandleIds(date);
         first.setTxnDate(first.getTxnDate().plusDays(1));
         second.setTxnDate(second.getTxnDate().plusDays(1));
         writer.write(new Chunk<>(first, second));
-        org.assertj.core.api.Assertions.assertThat(first.getCandleId()).isNull();
-        org.mockito.Mockito.verify(candles).resolveCandleId(date.plusDays(1));
+        org.assertj.core.api.Assertions.assertThat(first.getSensexCandleId()).isNull();
+        org.assertj.core.api.Assertions.assertThat(first.getNifty50CandleId()).isNull();
+        org.mockito.Mockito.verify(candles).resolveCandleIds(date.plusDays(1));
     }
 
     @Test

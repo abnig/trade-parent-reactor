@@ -4,6 +4,7 @@ import java.sql.Types;
 import java.time.LocalDate;
 import java.util.List;
 import javax.sql.DataSource;
+import com.trading.model.result.BenchmarkCandleIds;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -39,9 +40,11 @@ public final class CandleIdBackfill {
                 .addValue("fromDate", from, Types.DATE).addValue("toDate", to, Types.DATE);
         List<LocalDate> dates = jdbc.queryForList("""
                 SELECT record_date FROM (
-                    SELECT CAST(txn_date AS DATE) AS record_date FROM mutual_fund_txn WHERE candle_id IS NULL
+                    SELECT CAST(txn_date AS DATE) AS record_date FROM mutual_fund_txn
+                    WHERE sensex_candle_id IS NULL OR nifty50_candle_id IS NULL
                     UNION
-                    SELECT CAST(value_as_of_date AS DATE) FROM mutual_fund_value WHERE candle_id IS NULL
+                    SELECT CAST(value_as_of_date AS DATE) FROM mutual_fund_value
+                    WHERE sensex_candle_id IS NULL OR nifty50_candle_id IS NULL
                 ) pending
                 WHERE (:fromDate IS NULL OR record_date >= :fromDate)
                   AND (:toDate IS NULL OR record_date <= :toDate)
@@ -56,26 +59,48 @@ public final class CandleIdBackfill {
         for (int index = 0; index < dates.size(); index++) {
             if (index > 0 && pauseMillis > 0) Thread.sleep(pauseMillis);
             LocalDate date = dates.get(index);
-            Long candleId = candles.resolveCandleId(date);
-            if (candleId == null) {
-                unresolved++;
-            } else {
+            BenchmarkCandleIds candleIds = candles.resolveCandleIds(date);
+            if (candleIds.getSensexCandleId() != null || candleIds.getNifty50CandleId() != null) {
                 int[] updated = transaction.execute(status -> {
-                    MapSqlParameterSource bounds = new MapSqlParameterSource("id", candleId)
+                    MapSqlParameterSource bounds = new MapSqlParameterSource()
+                            .addValue("sensex", candleIds.getSensexCandleId(), Types.BIGINT)
+                            .addValue("nifty50", candleIds.getNifty50CandleId(), Types.BIGINT)
                             .addValue("start", date.atStartOfDay()).addValue("end", date.plusDays(1).atStartOfDay());
                     int txns = jdbc.update("""
-                            UPDATE mutual_fund_txn SET candle_id = :id
-                            WHERE candle_id IS NULL AND txn_date >= :start AND txn_date < :end
+                            UPDATE mutual_fund_txn
+                            SET sensex_candle_id = COALESCE(sensex_candle_id, :sensex),
+                                nifty50_candle_id = COALESCE(nifty50_candle_id, :nifty50)
+                            WHERE ((sensex_candle_id IS NULL AND :sensex IS NOT NULL)
+                                OR (nifty50_candle_id IS NULL AND :nifty50 IS NOT NULL))
+                              AND txn_date >= :start AND txn_date < :end
                             """, bounds);
                     int values = jdbc.update("""
-                            UPDATE mutual_fund_value SET candle_id = :id
-                            WHERE candle_id IS NULL AND value_as_of_date >= :start AND value_as_of_date < :end
+                            UPDATE mutual_fund_value
+                            SET sensex_candle_id = COALESCE(sensex_candle_id, :sensex),
+                                nifty50_candle_id = COALESCE(nifty50_candle_id, :nifty50)
+                            WHERE ((sensex_candle_id IS NULL AND :sensex IS NOT NULL)
+                                OR (nifty50_candle_id IS NULL AND :nifty50 IS NOT NULL))
+                              AND value_as_of_date >= :start AND value_as_of_date < :end
                             """, bounds);
                     return new int[]{txns, values};
                 });
                 transactionsUpdated += updated[0];
                 valuesUpdated += updated[1];
             }
+            MapSqlParameterSource remainingBounds = new MapSqlParameterSource()
+                    .addValue("start", date.atStartOfDay()).addValue("end", date.plusDays(1).atStartOfDay());
+            Boolean remaining = jdbc.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM mutual_fund_txn
+                        WHERE (sensex_candle_id IS NULL OR nifty50_candle_id IS NULL)
+                          AND txn_date >= :start AND txn_date < :end
+                        UNION ALL
+                        SELECT 1 FROM mutual_fund_value
+                        WHERE (sensex_candle_id IS NULL OR nifty50_candle_id IS NULL)
+                          AND value_as_of_date >= :start AND value_as_of_date < :end
+                    )
+                    """, remainingBounds, Boolean.class);
+            if (Boolean.TRUE.equals(remaining)) unresolved++;
             System.out.printf("Processed %d/%d dates; updated transactions=%d, values=%d; unresolved=%d%n",
                     index + 1, dates.size(), transactionsUpdated, valuesUpdated, unresolved);
         }
@@ -102,10 +127,8 @@ public final class CandleIdBackfill {
             DriverManagerDataSource source = new DriverManagerDataSource(url,
                     requiredEnvironment("BACKFILL_DB_USER"), requiredEnvironment("BACKFILL_DB_PASSWORD"));
             String token = dryRun ? "" : requiredEnvironment("UPSTOX_ACCESS_TOKEN");
-            String instrument = System.getenv().getOrDefault("UPSTOX_HISTORICAL_INSTRUMENT_KEY",
-                    UpstoxHistoricalCandleService.DEFAULT_INSTRUMENT_KEY);
             JdbcUpstoxHistoricalCandleRepository repository = new JdbcUpstoxHistoricalCandleRepository(new JdbcTemplate(source));
-            UpstoxHistoricalCandleService service = new UpstoxHistoricalCandleService(token, instrument, "days", 1, repository);
+            UpstoxHistoricalCandleService service = new UpstoxHistoricalCandleService(token, UpstoxHistoricalCandleService.DEFAULT_INSTRUMENT_KEY, "days", 1, repository);
             Result result = new CandleIdBackfill(source, new MutualFundCandleService(service, source))
                     .run(from, to, dryRun, pauseMillis);
             if (result.unresolvedDates() > 0) System.exit(2);
@@ -115,7 +138,7 @@ public final class CandleIdBackfill {
             System.exit(1);
         } catch (RuntimeException failure) {
             // Do not echo JDBC URLs, credentials, provider responses or private SQL data.
-            System.err.println("Backfill failed. Check arguments, required environment, database access and V17-V19 schema. Completed dates remain committed.");
+            System.err.println("Backfill failed. Check arguments, required environment, database access and V17-V20 schema. Completed dates remain committed.");
             System.exit(1);
         }
     }

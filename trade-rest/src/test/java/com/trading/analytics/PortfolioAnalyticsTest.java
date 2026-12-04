@@ -45,8 +45,10 @@ class PortfolioAnalyticsTest {
             String sql = adaptMigration(new ClassPathResource("db/migration/" + file).getContentAsString(StandardCharsets.UTF_8));
             for (String statement : sql.split(";")) if (!statement.isBlank()) jdbc.execute(statement);
         }
-        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN candle_id BIGINT");
-        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         var hash = new BCryptPasswordEncoder(4).encode("analytics-test-password");
         for (String name : List.of("alice", "bob", "empty")) {
             jdbc.update("INSERT INTO users(username,email,password) VALUES(?,?,?)", name, name + "@example.com", hash);

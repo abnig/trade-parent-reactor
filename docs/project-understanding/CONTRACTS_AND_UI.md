@@ -140,9 +140,10 @@ is authoritative for the current upload contract and remaining backend gaps.
 ## Candle enrichment on creation — 4 December 2026
 
 Transaction/value POST payloads and response DTOs remain unchanged. After ownership
-validation, the server resolves the configured benchmark's daily candle for the
-submitted record date and stores its candle_id. Coin CSV imports do likewise using
-trade_date. Missing candles and enrichment failures allow creation with NULL.
-Updates do not fetch; changing the stored date clears the old link. No historical
-backfill or UI changes were introduced. See [implementation and transaction
-boundaries](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026).
+validation, the server fetches both SENSEX and Nifty 50 daily candles for the
+submitted record date and stamps sensex_candle_id and nifty50_candle_id. Coin CSV
+imports do likewise using trade_date, caching both results per date per file.
+Missing candles and enrichment failures leave only the affected reference NULL.
+Updates do not fetch; changing the stored date clears both old links. No UI
+changes were introduced. See [implementation and transaction
+boundaries](COMPONENTS.md#separate-sensex-and-nifty-50-references--4-december-2026).

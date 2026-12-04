@@ -28,6 +28,7 @@ class PostgresCandleIdBackfillTest {
     private DriverManagerDataSource source;
     private String schema;
     private final List<LocalDate> requested = new ArrayList<>();
+    private String missingInstrument;
 
     @BeforeEach
     void setup() {
@@ -44,6 +45,8 @@ class PostgresCandleIdBackfillTest {
             scripts.addScript(new ClassPathResource("db/migration/" + name));
         }
         scripts.execute(source);
+        org.flywaydb.core.Flyway.configure().dataSource(source).locations("classpath:db/migration")
+                .baselineOnMigrate(true).baselineVersion("19").target("20").load().migrate();
         jdbc.update("INSERT INTO mutual_fund_broker_account(broker_name, account_id) VALUES ('Test', '001')");
         jdbc.update("INSERT INTO mutual_fund(broker_account_id, mutual_fund_name) VALUES (1, 'Fund')");
         for (int day = 2; day <= 4; day++) {
@@ -64,12 +67,12 @@ class PostgresCandleIdBackfillTest {
             @Override
             public GetHistoricalCandleResponse getHistoricalCandleData1(String instrument, String unit,
                     Integer interval, String toDate, String fromDate) {
-                assertThat(instrument).isEqualTo("BSE_INDEX|SENSEX");
+                assertThat(instrument).isIn("BSE_INDEX|SENSEX", "NSE_INDEX|Nifty 50");
                 assertThat(unit).isEqualTo("days");
                 assertThat(interval).isEqualTo(1);
                 assertThat(toDate).isEqualTo(fromDate);
                 requested.add(LocalDate.parse(fromDate));
-                String candle = fromDate.equals("2020-01-04") ? "" :
+                String candle = fromDate.equals("2020-01-04") || instrument.equals(missingInstrument) ? "" :
                         "[\"" + fromDate + "T00:00:00+05:30\",100,101,99,100,0,0]";
                 return getApiClient().getJSON().deserialize(
                         "{\"status\":\"success\",\"data\":{\"candles\":[" + candle + "]}}", GetHistoricalCandleResponse.class);
@@ -87,7 +90,7 @@ class PostgresCandleIdBackfillTest {
         assertThat(result).isEqualTo(new CandleIdBackfill.Result(2, 0, 0, 0));
         assertThat(requested).isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM upstox_historical_candle", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id IS NOT NULL", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE sensex_candle_id IS NOT NULL", Integer.class)).isZero();
     }
 
     @Test
@@ -95,33 +98,36 @@ class PostgresCandleIdBackfillTest {
         CandleIdBackfill runner = backfill();
         CandleIdBackfill.Result result = runner.run(null, null, false, 0);
         assertThat(result).isEqualTo(new CandleIdBackfill.Result(3, 1, 3, 2));
-        assertThat(requested).containsExactly(LocalDate.of(2020, 1, 2), LocalDate.of(2020, 1, 3), LocalDate.of(2020, 1, 4));
+        assertThat(requested).containsExactly(LocalDate.of(2020, 1, 2), LocalDate.of(2020, 1, 2),
+                LocalDate.of(2020, 1, 3), LocalDate.of(2020, 1, 3), LocalDate.of(2020, 1, 4), LocalDate.of(2020, 1, 4));
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM mutual_fund_txn t JOIN upstox_historical_candle c USING (candle_id)
+                SELECT COUNT(*) FROM mutual_fund_txn t JOIN upstox_historical_candle c ON c.candle_id = t.sensex_candle_id
                 WHERE t.txn_date::date = (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date AND t.amount = 123
                 """, Integer.class)).isEqualTo(3);
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM mutual_fund_value v JOIN upstox_historical_candle c USING (candle_id)
+                SELECT COUNT(*) FROM mutual_fund_value v JOIN upstox_historical_candle c ON c.candle_id = v.sensex_candle_id
                 WHERE v.value_as_of_date::date = (c.candle_time AT TIME ZONE 'Asia/Kolkata')::date AND v.total_value = 456
                 """, Integer.class)).isEqualTo(2);
-        List<Long> ids = jdbc.queryForList("SELECT candle_id FROM mutual_fund_txn WHERE candle_id IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE nifty50_candle_id IS NOT NULL", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_value WHERE nifty50_candle_id IS NOT NULL", Integer.class)).isEqualTo(2);
+        List<Long> ids = jdbc.queryForList("SELECT sensex_candle_id FROM mutual_fund_txn WHERE sensex_candle_id IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class);
         requested.clear();
         assertThat(runner.run(null, LocalDate.of(2020, 1, 3), false, 0)).isEqualTo(new CandleIdBackfill.Result(0, 0, 0, 0));
         assertThat(requested).isEmpty();
-        assertThat(jdbc.queryForList("SELECT candle_id FROM mutual_fund_txn WHERE candle_id IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class)).isEqualTo(ids);
+        assertThat(jdbc.queryForList("SELECT sensex_candle_id FROM mutual_fund_txn WHERE sensex_candle_id IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class)).isEqualTo(ids);
     }
 
     @Test
     void secondTableFailureRollsBackBothLinksAndRetryUsesSavedCandle() throws Exception {
-        jdbc.execute("ALTER TABLE mutual_fund_value ADD CONSTRAINT reject_link CHECK (candle_id IS NULL)");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD CONSTRAINT reject_link CHECK (sensex_candle_id IS NULL)");
         CandleIdBackfill runner = backfill();
         assertThatThrownBy(() -> runner.run(null, LocalDate.of(2020, 1, 2), false, 0))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id IS NOT NULL", Integer.class)).isZero();
-        Long id = jdbc.queryForObject("SELECT candle_id FROM upstox_historical_candle", Long.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE sensex_candle_id IS NOT NULL", Integer.class)).isZero();
+        Long id = jdbc.queryForObject("SELECT candle_id FROM upstox_historical_candle WHERE instrument_key = 'BSE_INDEX|SENSEX'", Long.class);
         jdbc.execute("ALTER TABLE mutual_fund_value DROP CONSTRAINT reject_link");
         assertThat(runner.run(null, LocalDate.of(2020, 1, 2), false, 0)).isEqualTo(new CandleIdBackfill.Result(1, 0, 2, 1));
-        assertThat(jdbc.queryForObject("SELECT candle_id FROM upstox_historical_candle", Long.class)).isEqualTo(id);
+        assertThat(jdbc.queryForObject("SELECT candle_id FROM upstox_historical_candle WHERE instrument_key = 'BSE_INDEX|SENSEX'", Long.class)).isEqualTo(id);
     }
 
     @Test
@@ -129,5 +135,27 @@ class PostgresCandleIdBackfillTest {
         assertThatThrownBy(() -> backfill().run(LocalDate.of(2020, 1, 3), LocalDate.of(2020, 1, 2), false, 0))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(requested).isEmpty();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"BSE_INDEX|SENSEX", "NSE_INDEX|Nifty 50"})
+    void fillsPartialReferencesOnRetryWithoutReplacingTheAvailableBenchmark(String instrument) throws Exception {
+        missingInstrument = instrument;
+        CandleIdBackfill runner = backfill();
+        LocalDate from = LocalDate.of(2020, 1, 2);
+        LocalDate to = LocalDate.of(2020, 1, 3);
+        assertThat(runner.run(from, to, false, 0)).isEqualTo(new CandleIdBackfill.Result(2, 2, 3, 2));
+        String available = instrument.equals("BSE_INDEX|SENSEX") ? "nifty50_candle_id" : "sensex_candle_id";
+        List<Long> saved = jdbc.queryForList("SELECT " + available + " FROM mutual_fund_txn WHERE "
+                + available + " IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class);
+        assertThat(saved).hasSize(3);
+
+        missingInstrument = null;
+        assertThat(runner.run(from, to, false, 0)).isEqualTo(new CandleIdBackfill.Result(2, 0, 3, 2));
+        assertThat(jdbc.queryForList("SELECT " + available + " FROM mutual_fund_txn WHERE "
+                + available + " IS NOT NULL ORDER BY mutual_fund_txn_id", Long.class)).isEqualTo(saved);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE sensex_candle_id IS NOT NULL AND nifty50_candle_id IS NOT NULL",
+                Integer.class)).isEqualTo(3);
+        assertThat(runner.run(from, to, false, 0)).isEqualTo(new CandleIdBackfill.Result(0, 0, 0, 0));
     }
 }

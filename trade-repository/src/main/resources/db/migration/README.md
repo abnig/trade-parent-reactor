@@ -1,6 +1,6 @@
 # Flyway migrations
 
-Source baseline: `719606a`, 16 November 2026, with dated additions below. This shared module packages **V1–V19**
+Source baseline: `719606a`, 16 November 2026, with dated additions below. This shared module packages **V1–V20**
 under `classpath:db/migration`. [Data model](../../../../../../docs/project-understanding/DATA_MODEL.md)
 owns the migration ledger, column dictionary and dated catalog evidence.
 
@@ -91,3 +91,19 @@ referenced candle key. The migration does not backfill. Application creation now
 benchmark's exact daily candle and maps the nullable key through JDBC; HTTP DTOs
 remain unchanged. Missing candles and enrichment failures leave NULL.
 The migration has not been applied to an application database by this task.
+
+
+## V20 separate benchmark references — 4 December 2026
+
+[V20__separate_benchmark_candle_references.sql](V20__separate_benchmark_candle_references.sql)
+renames each financial table's candle_id to sensex_candle_id, renames its existing
+FK/index, and adds nullable nifty50_candle_id with a separate FK/index. The shared
+candle table's primary key remains candle_id. Existing SENSEX links are retained;
+existing Nifty 50 links move to the new column. Other linked instruments cause a
+guarded failure before changes, requiring explicit reconciliation. V19 is unchanged.
+
+Deploy V20 before the new application and stop older writers that still use
+candle_id on financial tables. Application Flyway remains disabled; do not infer
+that packaging or starting the application applies V20. This task tests an
+isolated V19-to-V20 upgrade on disposable PostgreSQL, not a fresh full installation
+or an application database migration. See the [schema contract](../../../../../../docs/project-understanding/DATA_MODEL.md#separate-benchmark-references--4-december-2026).

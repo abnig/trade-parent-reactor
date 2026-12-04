@@ -65,30 +65,51 @@ class PostgresUnusedTableMigrationTest {
 
     @Test
     void dropsOnlyRetiredTablesAndPreservesFrameworkAndApplicationTables() {
+        jdbc.update("""
+                INSERT INTO spring_ai_chat_memory (conversation_id, content, type, "timestamp", sequence_id)
+                VALUES ('synthetic', 'retained framework memory', 'USER', CURRENT_TIMESTAMP, 1)
+                """);
         Flyway flyway = migration("16");
         assertEquals(1, flyway.migrate().migrationsExecuted);
         flyway.validate();
         assertEquals(0, flyway.migrate().migrationsExecuted);
         for (String table : List.of("coin_import_file", "coin_import_file_fund", "coin_import_period",
-                "coin_import_row", "coin_order_identity", "mutual_fund_order", "spring_ai_chat_memory")) {
+                "coin_import_row", "coin_order_identity", "mutual_fund_order")) {
             assertFalse(exists(table), table);
         }
-        for (String table : List.of("flyway_schema_history", "ledger_balances", "ledger_records",
+        for (String table : List.of("flyway_schema_history", "spring_ai_chat_memory", "ledger_balances", "ledger_records",
                 "mutual_fund", "mutual_fund_broker_account", "mutual_fund_txn", "mutual_fund_value",
                 "password_reset_token", "recovery_answer", "recovery_challenge", "recovery_rate_limit",
                 "roles", "trade_records", "user_details", "user_roles", "users", "batch_job_instance")) {
             assertTrue(exists(table), table);
         }
+        assertEquals("retained framework memory", jdbc.queryForObject("""
+                SELECT content FROM spring_ai_chat_memory
+                WHERE conversation_id = 'synthetic' AND sequence_id = 1
+                """, String.class));
     }
 
     @Test
     void nonemptyTableAbortsWithoutDroppingAnyRetiredTable() {
-        jdbc.update("INSERT INTO spring_ai_chat_memory VALUES ('synthetic', 'test', 'USER', CURRENT_TIMESTAMP, 1)");
-        assertThrows(FlywayException.class, () -> migration("16").migrate());
+        Long accountId = jdbc.queryForObject("""
+                INSERT INTO mutual_fund_broker_account (broker_name, account_id)
+                VALUES ('Synthetic broker', 'synthetic-account') RETURNING broker_account_id
+                """, Long.class);
+        Long fundId = jdbc.queryForObject("""
+                INSERT INTO mutual_fund (broker_account_id, mutual_fund_name)
+                VALUES (?, 'Synthetic fund') RETURNING mutual_fund_id
+                """, Long.class, accountId);
+        Long orderId = jdbc.queryForObject("""
+                INSERT INTO mutual_fund_order (mutual_fund_id)
+                VALUES (?) RETURNING mutual_fund_order_id
+                """, Long.class, fundId);
+        FlywayException failure = assertThrows(FlywayException.class, () -> migration("16").migrate());
+        assertTrue(failure.getMessage().contains("V16 refuses to drop nonempty table"));
+        assertTrue(failure.getMessage().contains("mutual_fund_order"));
         assertTrue(exists("coin_order_identity"));
         assertTrue(exists("coin_import_file"));
         assertTrue(exists("mutual_fund_order"));
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM spring_ai_chat_memory", Integer.class));
+        assertEquals(orderId, jdbc.queryForObject("SELECT mutual_fund_order_id FROM mutual_fund_order", Long.class));
         assertEquals("15", migration("15").info().current().getVersion().getVersion());
     }
 

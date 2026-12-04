@@ -598,3 +598,66 @@ the reactor stopped at those failures. Log: `/tmp/candle-link-full-verify.log`.
 
 No live Upstox call, application database migration or application restart was
 performed. Tests use synthetic SDK HTTP responses and disposable PostgreSQL/H2.
+
+## Parameterized candle instruments — 4 December 2026
+
+At `70821638b661270d6e27c1993b27469815310eb3` on `feature/batch-testing` plus the
+service/test/documentation changes, the clean selected-test build passed all
+nine Maven projects and **60 tests**, zero failures/errors/skips:
+
+```bash
+mvn -o clean verify -Pdev \
+  -Dtest=UpstoxHistoricalCandleServiceTest,PostgresUpstoxHistoricalCandleTest,PostgresCandleIdBackfillTest,RestWorkspaceStartupTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+The 36 service cases verify the Nifty 50 default, exact URL encoding, configured
+and per-call raw/encoded input, correct persistence/lookup key, unchanged default
+after a per-call override, and invalid-input rejection before HTTP or persistence.
+The 19 PostgreSQL candle cases include raw/encoded inputs refreshing the same rows
+and IDs and selecting the correct daily series. Four backfill cases and one REST
+startup scan also pass. SDK HTTP responses are synthetic; PostgreSQL is disposable.
+
+The initial sandbox attempt could not initialize Mockito's self-attaching agent.
+An approved external run passed; its stale JaCoCo data warning was eliminated by
+the final clean run above. Log: `/tmp/upstox-instrument-clean-verify.log`.
+`git diff --check`, launcher shell syntax, and `--help` checks passed. This is a
+selected-test build, not a full regression run. No live Upstox call, application
+database update/migration, service restart, commit or push was performed.
+
+## Dual benchmark references — 4 December 2026
+
+Baseline `70821638b661270d6e27c1993b27469815310eb3` on `feature/batch-testing`,
+plus the uncommitted instrument-parameterization and dual-reference work.
+
+The targeted build passed **all nine Maven projects and 43 PostgreSQL tests**:
+
+```bash
+mvn -o verify -Pdev \
+  -Dtest=PostgresBenchmarkLinkingTest,PostgresCandleIdBackfillTest,PostgresMutualFundCandleMigrationTest,PostgresCoinPersistenceIntegrationTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+Coverage: 9 real manual/CSV-to-SQL benchmark cases; 6 backfill cases; 5 V19/V20
+migration cases; 23 Coin persistence cases. Tests verify exact-date separate
+SENSEX/Nifty 50 IDs, both repository variants, unchanged HTTP DTOs, per-file date
+caching across 252 imported records, PROCESSING filtering, independent HTTP/SQL/
+empty-data failures, partial-link retry and preservation, and financial rollback.
+V20 tests verify retained SENSEX links, reclassified Nifty 50 links, NULL handling,
+foreign keys/indexes, repeat Flyway execution, and rejection of other instruments.
+
+Final full `mvn -o clean verify -Pdev` executed **388 tests: 386 passed, 2 failures,
+0 errors/skips**. All changed functionality and its callers passed. Only the
+pre-existing `PostgresUnusedTableMigrationTest.dropsOnlyRetiredTablesAndPreservesFrameworkAndApplicationTables`
+and `nonemptyTableAbortsWithoutDroppingAnyRetiredTable` fail: V16 retains
+spring_ai_chat_memory while those tests still expect retirement. V16 and that test
+are unchanged from HEAD. REST packaging/aggregate coverage did not complete in
+this full run because of those failures; the targeted build above did package.
+
+The initial run found that ResourceDatabasePopulator splits PostgreSQL DO blocks;
+fixtures now apply V20 through Flyway after loading earlier table definitions.
+The corrected tests pass both targeted and full runs. Logs:
+`/tmp/dual-benchmark-focused-verify.log`, `/tmp/dual-benchmark-full-verify.log`.
+`git diff --check`, shell syntax and launcher help pass. Synthetic provider data
+and disposable PostgreSQL only; no application migration/backfill, live Upstox
+request, restart, commit or push. A full V1–V20 installation remains unverified.

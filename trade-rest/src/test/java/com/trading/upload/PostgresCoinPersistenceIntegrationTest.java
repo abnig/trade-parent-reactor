@@ -58,7 +58,7 @@ class PostgresCoinPersistenceIntegrationTest {
     private MockMvc mvc;
     private long ownedFund;
     private long foreignFund;
-    private final com.trading.repository.market.MutualFundCandleService candles = org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null);
+    private final com.trading.repository.market.MutualFundCandleService candles = org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY);
 
     @BeforeEach
     void setup() {
@@ -75,6 +75,8 @@ class PostgresCoinPersistenceIntegrationTest {
         var populator = new ResourceDatabasePopulator();
         scripts.forEach(name -> populator.addScript(new ClassPathResource("db/migration/" + name)));
         populator.execute(source);
+        org.flywaydb.core.Flyway.configure().dataSource(source).locations("classpath:db/migration")
+                .baselineOnMigrate(true).baselineVersion("19").target("20").load().migrate();
         jdbc.update("INSERT INTO users (id, username, email, password) VALUES (42, 'synthetic-owner', 'owner@example.invalid', 'unused'), (43, 'synthetic-other', 'other@example.invalid', 'unused')");
         repositories = new JdbcUserPortfolioRepositoryFactory(jdbc);
         // The foreign record comes first, with the same client ID and ISIN as this owner's record.
@@ -107,41 +109,52 @@ class PostgresCoinPersistenceIntegrationTest {
                 VALUES ('BSE_INDEX|SENSEX', 'days', 1, '2026-12-01T00:00:00+05:30', 100, 101, 99, 100, 0, 0)
                 RETURNING candle_id
                 """, Long.class);
+        Long nifty50Id = jdbc.queryForObject("""
+                INSERT INTO upstox_historical_candle
+                    (instrument_key, candle_unit, candle_interval, candle_time,
+                     open_price, high_price, low_price, close_price, volume, open_interest)
+                VALUES ('NSE_INDEX|Nifty 50', 'days', 1, '2026-12-01T00:00:00+05:30', 200, 201, 199, 200, 0, 0)
+                RETURNING candle_id
+                """, Long.class);
         java.time.LocalDate date = java.time.LocalDate.of(2026, 12, 1);
-        org.mockito.Mockito.when(candles.resolveCandleId(date)).thenReturn(candleId);
+        org.mockito.Mockito.when(candles.resolveCandleIds(date)).thenReturn(new com.trading.model.result.BenchmarkCandleIds(candleId, nifty50Id));
         upload(row(1) + row(2), 204);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id = ?", Integer.class, candleId))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE sensex_candle_id = ?", Integer.class, candleId))
                 .isEqualTo(2);
-        org.mockito.Mockito.verify(candles).resolveCandleId(date);
+        org.mockito.Mockito.verify(candles).resolveCandleIds(date);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE nifty50_candle_id = ?", Integer.class, nifty50Id)).isEqualTo(2);
         String txn = "{\"mutualFundId\":" + ownedFund + ",\"amount\":10,\"units\":1,\"avgPrice\":10,\"transactionType\":\"BUY\",\"txnDate\":\"2026-12-01\"}";
         String value = "{\"mutualFundId\":" + ownedFund + ",\"totalValue\":10,\"valueAsOfDate\":\"2026-12-01\"}";
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-txns")
                 .contentType("application/json").content(txn)).andExpect(status().isCreated());
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
                 .contentType("application/json").content(value)).andExpect(status().isCreated());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE candle_id = ?", Integer.class, candleId))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE sensex_candle_id = ?", Integer.class, candleId))
                 .isEqualTo(3);
-        assertThat(repositories.values(42).findAll(new PageRequest(0, 100)).getFirst().getCandleId()).isEqualTo(candleId);
+        assertThat(repositories.values(42).findAll(new PageRequest(0, 100)).getFirst().getSensexCandleId()).isEqualTo(candleId);
+        assertThat(repositories.values(42).findAll(new PageRequest(0, 100)).getFirst().getNifty50CandleId()).isEqualTo(nifty50Id);
         com.trading.model.MutualFundValue savedValue = repositories.values(42).findAll(new PageRequest(0, 100)).getFirst();
         assertThat(new com.trading.repository.impl.MutualFundValueRepositoryImpl(jdbc)
-                .findById(savedValue.getValId()).getCandleId()).isEqualTo(candleId);
-        assertThat(repositories.values(42).update(savedValue).getCandleId()).isEqualTo(candleId);
+                .findById(savedValue.getValId()).getSensexCandleId()).isEqualTo(candleId);
+        assertThat(repositories.values(42).update(savedValue).getSensexCandleId()).isEqualTo(candleId);
         savedValue.setValueAsOfDate(savedValue.getValueAsOfDate().plusDays(1));
-        assertThat(repositories.values(42).update(savedValue).getCandleId()).isNull();
+        assertThat(repositories.values(42).update(savedValue).getSensexCandleId()).isNull();
+        assertThat(repositories.values(42).findById(savedValue.getValId()).getNifty50CandleId()).isNull();
         com.trading.model.MutualFundTxn savedTxn = repositories.transactions(42)
                 .findByMutualFundId(ownedFund, new PageRequest(0, 100)).stream()
-                .filter(item -> item.getCandleId() != null).findFirst().orElseThrow();
+                .filter(item -> item.getSensexCandleId() != null).findFirst().orElseThrow();
         assertThat(new com.trading.repository.impl.MutualFundTxnRepositoryImpl(jdbc)
-                .findById(savedTxn.getMutualFundTxnId()).getCandleId()).isEqualTo(candleId);
-        assertThat(repositories.transactions(42).update(savedTxn).getCandleId()).isEqualTo(candleId);
+                .findById(savedTxn.getMutualFundTxnId()).getSensexCandleId()).isEqualTo(candleId);
+        assertThat(repositories.transactions(42).update(savedTxn).getSensexCandleId()).isEqualTo(candleId);
         savedTxn.setTxnDate(savedTxn.getTxnDate().plusDays(1));
-        assertThat(repositories.transactions(42).update(savedTxn).getCandleId()).isNull();
-        org.mockito.Mockito.when(candles.resolveCandleId(date)).thenReturn(null);
+        assertThat(repositories.transactions(42).update(savedTxn).getSensexCandleId()).isNull();
+        assertThat(repositories.transactions(42).findById(savedTxn.getMutualFundTxnId()).getNifty50CandleId()).isNull();
+        org.mockito.Mockito.when(candles.resolveCandleIds(date)).thenReturn(com.trading.model.result.BenchmarkCandleIds.EMPTY);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
                 .contentType("application/json").content(value)).andExpect(status().isCreated());
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-txns")
                 .contentType("application/json").content(txn)).andExpect(status().isCreated());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_value WHERE candle_id IS NULL", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM mutual_fund_value WHERE sensex_candle_id IS NULL", Integer.class)).isEqualTo(2);
         org.mockito.Mockito.clearInvocations(candles);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/mutual-fund-values")
                 .contentType("application/json").content(value.replace(":" + ownedFund + ",", ":" + foreignFund + ",")))

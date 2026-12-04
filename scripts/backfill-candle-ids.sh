@@ -7,12 +7,12 @@ Usage: scripts/backfill-candle-ids.sh [--dry-run] [--from YYYY-MM-DD] [--to YYYY
 
 Required environment: BACKFILL_JDBC_URL, BACKFILL_DB_USER, BACKFILL_DB_PASSWORD
 Required when writing: UPSTOX_ACCESS_TOKEN
-Optional: UPSTOX_HISTORICAL_INSTRUMENT_KEY (default BSE_INDEX|SENSEX)
 Optional: BACKFILL_MAVEN_OFFLINE=1 (use cached Maven dependencies)
 
-Fills only NULL candle_id values across all owners, matching exact India-local dates.
+Fills NULL sensex_candle_id and nifty50_candle_id values across all owners.
+Fetches both BSE_INDEX|SENSEX and NSE_INDEX|Nifty 50 for exact India-local dates.
 Preview performs database reads only: no Upstox call, candle writes or link updates.
-Requires Java/Maven matching the repository POM and an existing V17-V19 schema.
+Requires Java/Maven matching the repository POM and an existing V17-V20 schema.
 Exit 0: completed/preview; 2: some dates unresolved; 1: failure (rerun to resume).
 HELP
   exit 0

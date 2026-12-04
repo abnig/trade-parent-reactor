@@ -46,7 +46,9 @@ As of 2 December, `trade-repository` also provides an on-demand
 [Upstox historical candle service](project-understanding/COMPONENTS.md#upstox-historical-candle-service--2-december-2026),
 using the requested SDK 1.30 dependency in `trade-model` and returning
 the SDK response directly; no custom candle domain model remains.
-It defaults to SENSEX daily candles for yesterday through today in Asia/Kolkata;
+As of 4 December, it defaults to Nifty 50 daily candles for yesterday through today in Asia/Kolkata;
+callers can also supply an instrument key to each fetch or exact-date lookup.
+Raw and URL-encoded inputs both persist the raw key, such as `NSE_INDEX|Nifty 50`;
 credentials are external and no automatic fetch is scheduled. As of 3 December,
 each successful fetch saves shared candles through JDBC before returning the SDK
 response. [V17 candle storage](project-understanding/DATA_MODEL.md#shared-upstox-historical-candles--3-december-2026)
@@ -54,10 +56,12 @@ has no user/account relationship; instrument, unit, interval and timestamp ident
 each row. V18 (4 December) adds a generated BIGINT `candle_id` primary key and preserves
 that natural key as a unique constraint. Repeated fetches refresh those rows atomically. V17 has not been applied
 to an application database by this task. V19 adds nullable `candle_id` foreign keys
-to mutual-fund transactions and valuations. Creation now fetches the configured
-benchmark's daily candle for `txnDate`/`valueAsOfDate` and stores its ID. Coin CSV
-imports use the same optional enrichment, once per distinct date per file. Missing
-candles or enrichment failures leave NULL. Existing rows can be linked explicitly
+to mutual-fund transactions and valuations. V20 renames those references to
+`sensex_candle_id` and adds `nifty50_candle_id` in both tables. Manual creation
+and Coin CSV imports fetch and link both SENSEX and Nifty 50 daily candles for
+`txnDate`/`valueAsOfDate`, once per distinct date per CSV file. Each benchmark
+has an independent transaction and nullable result; one failure does not erase
+the other link. V20 is required before running the updated application. Existing rows can be linked explicitly
 with the [historical candle backfill script](CANDLE_BACKFILL_RUNBOOK.md); it has not
 been run against an application database.
 

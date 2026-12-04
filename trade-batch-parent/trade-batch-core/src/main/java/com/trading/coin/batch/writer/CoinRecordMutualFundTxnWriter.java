@@ -7,6 +7,7 @@ import com.trading.coin.batch.model.outbound.MutualFundTxnOutbound;
 import com.trading.coin.service.CoinBatchFailure;
 import com.trading.repository.MutualFundTxnRepository;
 import com.trading.repository.market.MutualFundCandleService;
+import com.trading.model.result.BenchmarkCandleIds;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,7 +17,7 @@ public class CoinRecordMutualFundTxnWriter implements ItemWriter<MutualFundTxnOu
 
 	private final MutualFundTxnRepository transactions;
     private final MutualFundCandleService candles;
-    private final Map<LocalDate, Long> candleIds = new HashMap<>();
+    private final Map<LocalDate, BenchmarkCandleIds> candleIds = new HashMap<>();
 
 	public CoinRecordMutualFundTxnWriter(MutualFundTxnRepository transactions, MutualFundCandleService candles) {
 		this.transactions = transactions;
@@ -29,8 +30,9 @@ public class CoinRecordMutualFundTxnWriter implements ItemWriter<MutualFundTxnOu
 			for (MutualFundTxnOutbound item : chunk) {
                 LocalDate date = item.getTxnDate().toLocalDate();
                 // This writer belongs to one isolated job execution; cache nulls too.
-                if (!candleIds.containsKey(date)) candleIds.put(date, candles.resolveCandleId(date));
-                item.setCandleId(candleIds.get(date));
+                BenchmarkCandleIds references = candleIds.computeIfAbsent(date, candles::resolveCandleIds);
+                item.setSensexCandleId(references.getSensexCandleId());
+                item.setNifty50CandleId(references.getNifty50CandleId());
                 transactions.save(item);
             }
 		} catch (RuntimeException failure) {

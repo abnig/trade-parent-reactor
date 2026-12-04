@@ -701,3 +701,67 @@ mismatch remains documented in the preceding entry.
 
 **U:** No application database connection/update, live API fetch, migration,
 restart, commit or push performed. No existing nonnull links are repaired.
+
+## 2026-12-04 — Nifty 50 default and per-call instrument selection
+
+Investigated clean `70821638b661270d6e27c1993b27469815310eb3` on
+`feature/batch-testing`; changes in this task are uncommitted.
+
+**C / user decision:** The user requested Nifty 50 and instrument parameters,
+then explicitly confirmed storing `NSE_INDEX|Nifty 50` in the database. The
+[service](../../trade-repository/src/main/java/com/trading/repository/market/UpstoxHistoricalCandleService.java)
+now defaults to that key and accepts raw/encoded per-call keys through
+`fetchHistoricalCandles(String)` and `fetchDailyCandleId(String, LocalDate)`.
+Both forms normalize to raw keys before SDK, persistence and lookup; the SDK
+produces `NSE_INDEX%7CNifty%2050` in the URL. Existing methods still use the final
+configured instrument and per-call selection never changes that default.
+Updated the ignored local instrument setting and backfill help/runbook to Nifty
+50; explicit external overrides remain supported. Existing saved rows/links are
+unchanged. See [contract details](COMPONENTS.md#parameterized-candle-instruments--4-december-2026).
+
+**T:** Clean selected-test Maven verification passed all nine projects and 60
+tests: 36 service, 19 PostgreSQL candle, 4 backfill and 1 startup. Verified exact
+URL encoding, shared row/ID identity for raw/encoded keys, correct per-call lookup
+and invalid-input rejection. The sandbox blocked Mockito attachment; approved
+external execution passed, and a clean rerun cleared stale coverage warnings.
+Shell syntax/help and `git diff --check` passed. See
+[verification and command](VERIFICATION.md#parameterized-candle-instruments--4-december-2026).
+
+**U:** Full regression tests, live API fetching, application database writes,
+migrations and service restart were not performed. No commit or push.
+
+## 2026-12-04 — Separate SENSEX and Nifty 50 links for manual and CSV creation
+
+Baseline `70821638b661270d6e27c1993b27469815310eb3` on `feature/batch-testing`,
+preserving the preceding uncommitted parameterization changes. The user clarified
+that both benchmarks must be stored and linked, explicitly requesting the existing
+financial-table candle_id be renamed SENSEX_CANDLE_ID and a NIFTY50_CANDLE_ID added.
+This supersedes the preceding default-only/manual single-reference behavior.
+
+**C:** [V20](../../trade-repository/src/main/resources/db/migration/V20__separate_benchmark_candle_references.sql)
+uses unquoted PostgreSQL sensex_candle_id/nifty50_candle_id on both financial
+tables. It preserves original SENSEX references, moves existing Nifty 50 references
+to the new column, and refuses other linked instruments before changing schema.
+Models and both JDBC variants map both IDs. [Dual enrichment](COMPONENTS.md#separate-sensex-and-nifty-50-references--4-december-2026)
+explicitly fetches BSE_INDEX|SENSEX and NSE_INDEX|Nifty 50 for the record's India-local
+date, independent of configured single-instrument defaults. Each fetch/save uses
+its own JDBC REQUIRES_NEW transaction; a failure leaves only that reference NULL.
+Manual POST handlers and the Coin writer stamp both results; the file writer
+caches pairs (including missing results) per date. Owner-scoped date edits clear
+both. No HTTP DTO/module/dependency changes.
+
+The [backfill script](../CANDLE_BACKFILL_RUNBOOK.md) now requires V20, fills either
+missing link independently, preserves nonnull references, commits both financial
+table updates per date together, and reports dates still missing either link.
+Its former single-instrument environment option no longer selects a benchmark.
+
+**T:** Targeted nine-project build passed 43 PostgreSQL tests. Final full clean
+verification ran 388 tests: 386 passed, 2 pre-existing V16 retirement failures,
+zero errors/skips. All dual-reference/migration/manual/CSV/backfill tests passed.
+The initial test-only SQL loader error on a DO block was fixed by applying V20
+through Flyway. See [commands and limitations](VERIFICATION.md#dual-benchmark-references--4-december-2026).
+Shell syntax/help and `git diff --check` passed.
+
+**U:** V20 is prepared and tested, not applied to an application database. Stop
+old writers and apply V20 before deploying the new code; startup Flyway remains
+disabled. No live API call, application backfill, restart, commit or push.

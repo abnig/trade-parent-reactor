@@ -38,6 +38,12 @@ class MutualFundValueControllerTest {
     @MockitoBean
     private com.trading.repository.market.MutualFundCandleService candles;
 
+    @org.junit.jupiter.api.BeforeEach
+    void configureOptionalCandles() {
+        org.mockito.Mockito.lenient().when(candles.resolveCandleIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.trading.model.result.BenchmarkCandleIds.EMPTY);
+    }
+
     @Autowired
     private MockMvc mockMvc;
 

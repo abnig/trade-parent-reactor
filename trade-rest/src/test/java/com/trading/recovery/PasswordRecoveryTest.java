@@ -56,8 +56,10 @@ class PasswordRecoveryTest {
             sql = adaptMigration(sql);
             for (String statement : sql.split(";")) if (!statement.isBlank()) jdbc.execute(statement);
         }
-        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN candle_id BIGINT");
-        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.update("INSERT INTO users(username,email,password) VALUES('alice','alice@example.com',?)", encoder.encode(PASSWORD));
         jdbc.update("INSERT INTO user_roles SELECT id,1 FROM users");
         assertTrue(repository.enroll(1, 0, service.hashAnswers(ANSWERS)));

@@ -55,9 +55,9 @@ class PostgresCoinUploadIntegrationTest {
         when(repositories.funds(42L)).thenReturn(mock(MutualFundRepository.class));
         when(repositories.transactions(42L)).thenReturn(mock(MutualFundTxnRepository.class));
         ZerodhaTransactionUploadService service = new ZerodhaTransactionUploadService(directory, DataSize.ofKilobytes(10),
-                new CoinTransactionUploadJobService(source, repositories, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null)));
+                new CoinTransactionUploadJobService(source, repositories, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY)));
         org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(new MutualFundTxnController(
-                mock(MutualFundTxnRepository.class), mock(MutualFundReferenceValidator.class), service, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> null)))
+                mock(MutualFundTxnRepository.class), mock(MutualFundReferenceValidator.class), service, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         var principal = new AccountPrincipal(new LoginAccount(42L, "synthetic", "unused",
                 true, true, true, true, Set.of("ROLE_USER")));

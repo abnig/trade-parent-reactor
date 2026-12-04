@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.trading.dto.PagedResponse;
 import com.trading.dto.MutualFundValueDto;
 import com.trading.model.MutualFundValue;
+import com.trading.model.result.BenchmarkCandleIds;
 import com.trading.repository.MutualFundValueRepository;
 import com.trading.repository.PageRequest;
 import com.trading.repository.market.MutualFundCandleService;
@@ -74,7 +75,9 @@ public class MutualFundValueController {
 
         referenceValidator.requireMutualFund(value.getMutualFundId());
 
-        value.setCandleId(candles.resolveCandleId(value.getValueAsOfDate().toLocalDate()));
+        BenchmarkCandleIds candleIds = candles.resolveCandleIds(value.getValueAsOfDate().toLocalDate());
+        value.setSensexCandleId(candleIds.getSensexCandleId());
+        value.setNifty50CandleId(candleIds.getNifty50CandleId());
 
         MutualFundValue savedValue = repository.save(value);
 

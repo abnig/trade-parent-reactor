@@ -22,6 +22,7 @@ import com.trading.dto.MutualFundTxnDto;
 import com.trading.dto.PagedResponse;
 import com.trading.model.MutualFundTxn;
 import com.trading.model.result.FundInvestmentSummary;
+import com.trading.model.result.BenchmarkCandleIds;
 import com.trading.model.result.TransactionSummary;
 import com.trading.repository.MutualFundTxnRepository;
 import com.trading.repository.PageRequest;
@@ -103,7 +104,9 @@ public class MutualFundTxnController {
 
         referenceValidator.requireMutualFund(txn.getMutualFundId());
 
-        txn.setCandleId(candles.resolveCandleId(txn.getTxnDate().toLocalDate()));
+        BenchmarkCandleIds candleIds = candles.resolveCandleIds(txn.getTxnDate().toLocalDate());
+        txn.setSensexCandleId(candleIds.getSensexCandleId());
+        txn.setNifty50CandleId(candleIds.getNifty50CandleId());
 
         MutualFundTxn savedTxn = repository.save(txn);
 

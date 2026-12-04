@@ -115,7 +115,7 @@ class PostgresUpstoxHistoricalCandleTest {
         MutualFundCandleService resolver = new MutualFundCandleService(service(), jdbc.getDataSource());
         outer.executeWithoutResult(status -> {
             jdbc.update("INSERT INTO outer_work VALUES (1)");
-            assertThat(resolver.resolveCandleId(LocalDate.of(2026, 12, 1))).isNull();
+            assertThat(resolver.resolveCandleIds(LocalDate.of(2026, 12, 1)).getSensexCandleId()).isNull();
             jdbc.update("INSERT INTO outer_work VALUES (2)");
         });
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM outer_work", Integer.class)).isEqualTo(2);
@@ -126,7 +126,7 @@ class PostgresUpstoxHistoricalCandleTest {
     void optionalHttpFailureSavesNoCandleAndReturnsNull() {
         responseJson.set("{\"status\":\"error\"}");
         MutualFundCandleService resolver = new MutualFundCandleService(service(), jdbc.getDataSource());
-        assertThat(resolver.resolveCandleId(LocalDate.of(2026, 12, 1))).isNull();
+        assertThat(resolver.resolveCandleIds(LocalDate.of(2026, 12, 1)).getSensexCandleId()).isNull();
         assertThat(rowCount()).isZero();
     }
 
@@ -226,6 +226,26 @@ class PostgresUpstoxHistoricalCandleTest {
         assertThat(jdbc.queryForObject("""
                 SELECT close_price FROM upstox_historical_candle ORDER BY candle_time DESC LIMIT 1
                 """, BigDecimal.class)).isEqualByComparingTo("83631.25");
+    }
+
+    @Test
+    void rawAndEncodedPerCallKeysShareCandleRowsAndResolveTheSameDailyId() {
+        UpstoxHistoricalCandleService service = service();
+        service.fetchHistoricalCandles("NSE_INDEX%7CNifty%2050");
+        List<Long> ids = jdbc.queryForList("SELECT candle_id FROM upstox_historical_candle ORDER BY candle_id", Long.class);
+        service.fetchHistoricalCandles("NSE_INDEX|Nifty 50");
+        assertThat(rowCount()).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT candle_id FROM upstox_historical_candle ORDER BY candle_id", Long.class))
+                .isEqualTo(ids);
+        assertThat(jdbc.queryForList("SELECT DISTINCT instrument_key FROM upstox_historical_candle", String.class))
+                .containsExactly("NSE_INDEX|Nifty 50");
+
+        LocalDate date = LocalDate.of(2026, 12, 1);
+        Long id = service.fetchDailyCandleId("NSE_INDEX%7CNifty%2050", date);
+        assertThat(id).isNotNull().isIn(ids);
+        assertThat(service.fetchDailyCandleId("NSE_INDEX|Nifty 50", date)).isEqualTo(id);
+        assertThat(service.fetchDailyCandleId(date)).isNotEqualTo(id);
+        assertThat(rowCount()).isEqualTo(4);
     }
 
     @Test
