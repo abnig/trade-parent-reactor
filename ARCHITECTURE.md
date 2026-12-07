@@ -75,8 +75,15 @@ the intended schema, not the observed state of a deployed database. The retained
 |---|---|
 | REST | `com.trading.TradeRestApplication`; dev 6666, prod 8888 |
 | Batch CLI JAR | `com.trading.kite.TradeBatchApplication`; selects trade/ledger with `batch.job`, uses JDBC metadata and waits for completion |
-| MCP | Source class `com.trading.TradeMcpServerApplication`; POM incorrectly points to `com.trading.mcp.server.TradeMcpServerApplication` |
+| MCP | `com.trading.TradeMcpServerApplication`; matching executable main class, loopback 8081 |
 | UI | Vite 7777 in development; production Node static/proxy server 9999 |
+
+REST, MCP and batch CLI import `classpath:db/application.properties` from their
+existing `trade-repository` dependency. Profile variants in that same directory
+own dev/prod URLs; credentials are external. Each executable keeps only its
+runtime-specific settings locally. Spring Boot configures the datasource and
+JDBC templates, including MCP after the 7 December refactor; no new module or
+dependency edge is introduced. See [configuration details](docs/project-understanding/COMPONENTS.md#shared-database-configuration--7-december-2026).
 
 REST excludes `com.trading.kite` and Coin batch/service/launcher classes from its
 component scan. REST resolves the same core library in Maven and IDE launches,

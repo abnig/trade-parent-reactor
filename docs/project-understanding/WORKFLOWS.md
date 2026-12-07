@@ -138,7 +138,9 @@ resource from `@McpResource`. The Java contract below has not been validated thr
 a live MCP handshake. This module has no REST session/owner context or security
 filter chain. CORS permits credentialed wildcard-origin patterns; network binding
 is its configured boundary. JPA/JDBC calls block; no per-query timeout/retry adapter
-is implemented. Hikari is configured max 10/min 5 with 30-second connection/idle limits.
+is implemented. Following the 7 December shared-DB refactor, Boot configures Hikari
+and JDBC templates; pool overrides use `spring.datasource.hikari.*` instead of
+MCP-specific hard-coded limits. This refactor has not yet been built or run.
 
 | Entry point | Inputs/schema at Java boundary | Calls/SQL and returned data | Important semantics |
 |---|---|---|---|
@@ -157,7 +159,10 @@ unweighted avgPrice 15, not weighted 18. This difference is SQL semantics. The
 syntax; that historical probe does not verify the Java mapper or transport.
 Nullable execution timestamps may fail the mapper's unguarded conversion (inference).
 
-The MCP POM names nonexistent `com.trading.mcp.server.TradeMcpServerApplication`;
-source declares `com.trading.TradeMcpServerApplication`. The `veersion` property is
-misspelled. Resource discovery and packaged startup remain unresolved. No Ollama
-call, prompt/RAG workflow or first-party MCP client uses the declared AI dependencies.
+The MCP POM now names `com.trading.TradeMcpServerApplication`, matching the source
+class. On 7 December 2026, the rebuilt executable started with the dev profile
+against disposable PostgreSQL and its HTTP health endpoint returned UP. Startup
+registered four tools and one resource; a client MCP handshake and invocation
+were not exercised. See [verification](VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
+The `veersion` property remains misspelled. No Ollama call, prompt/RAG workflow or
+first-party MCP client uses the declared AI dependencies.

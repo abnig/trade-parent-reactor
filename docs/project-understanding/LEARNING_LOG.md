@@ -836,3 +836,85 @@ Static review of current chart/history API changes found no further blocker.
 with test execution skipped, plus diff/source checks. No tests were run, per the
 user's preference, and no deployment/database/Git publication action occurred.
 See [review scope and evidence](VERIFICATION.md#explicit-java-types-and-source-review--4-december-2026).
+
+## 2026-12-07 — P1 blocker review of the current checkout
+
+Reviewed clean `0120e42a946f7a89359c605db06f236350c8cbb3` on
+`feature/batch-testing`. Only handoff documentation was changed in this task.
+
+**C/T:** Synthetic production-pipeline imports on disposable PostgreSQL confirmed
+two Coin P1 defects: overlapping filenames or repeated rows insert the same order
+twice, and owner-wide ISIN matching selects the first fund despite a different
+source folio. A valid second account with the same ISIN is rejected even when its
+correct fund exists. Filename replay protection remains the user's selected
+contract; transaction identity is additionally required. See
+[findings, source links and reproduction details](VERIFICATION.md#p1-blocker-review--7-december-2026).
+
+**R:** The freshly packaged MCP JAR exits 1 with `ClassNotFoundException` because
+its POM names `com.trading.mcp.server.TradeMcpServerApplication` while the class is
+`com.trading.TradeMcpServerApplication`. This is a P1 MCP deployment blocker.
+
+**T:** `mvn -o verify -Pdev` passed nine projects / 392 tests; UI tests passed 133
+and the UI production build passed. Four temporary probe scenarios reproduced
+the two Coin findings and their variants. These gaps remain despite passing
+existing tests. Initial sandbox attachment/listener errors and stopped Docker
+were environmental; permitted reruns after starting Docker Desktop passed.
+The previously recorded V16 retirement test failures are no longer present.
+
+No production fixes, application database inspection/write, live provider calls,
+application restart, deployment, commit or push. Findings remain open. Temporary
+probe and verification logs are referenced in the linked verification section.
+
+## 2026-12-07 — Fixed MCP packaged main class and rebuilt the project
+
+Baseline `0120e42a946f7a89359c605db06f236350c8cbb3` on `feature/batch-testing`,
+preserving the preceding uncommitted review documentation. The user requested
+the POM correction, a whole-project build and resolution of MCP issue 3.
+
+**C:** [MCP POM](../../trade-mcp-server/pom.xml) now points to the existing
+`com.trading.TradeMcpServerApplication`. This is the only product change;
+module boundaries, dependencies and MCP contracts are unchanged.
+
+**T:** Full `mvn -o -Pdev clean verify` passed nine projects / 392 tests, with zero
+failures/errors/skips and no JaCoCo class mismatches. UI production build and
+`git diff --check` passed. UI tests were not repeated for this POM-only fix.
+
+**R:** Verified the rebuilt manifest/class and launched ordinary `java -jar`
+with the dev profile, disposable PostgreSQL and an ephemeral loopback port.
+Startup registered four tools and one resource; `/actuator/health` returned
+HTTP 200 / UP. The temporary process and container were stopped after checking.
+The earlier `PropertiesLauncher` workaround is no longer necessary. See
+[commands, logs and scope](VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
+
+Issue 3 is resolved; Coin issues 1 and 2 remain open. No application database
+access/migration, live Upstox call, existing service restart, deployment, commit
+or push. MCP client handshake and tool/resource invocation remain unverified.
+
+## 2026-12-07 — Shared DB properties and MCP datasource refactor
+
+Baseline `0120e42a946f7a89359c605db06f236350c8cbb3` on `feature/batch-testing`,
+preserving the pending blocker review and MCP main-class fix. The user requested
+that MCP share DB application properties with other modules, retain only its
+own runtime/MCP properties and leave the build to them.
+
+**C:** Added `db/application.properties` and dev/prod siblings in the existing
+`trade-repository` dependency; REST, MCP and CLI import this one source. Dev/prod
+URLs remain `postgresd/public` and `postgresp/public`; default remains dev.
+Credentials require external `DB_USERNAME`/`DB_PASSWORD` or standard Spring
+datasource overrides; REST/MCP credential fallbacks were removed. Shared JPA,
+Flyway and SQL-init settings retain explicit schema management. REST-specific
+mail/port/migration options and CLI job/metadata controls remain local.
+
+**C:** `McpConfig` now only registers tools. Boot supplies the datasource and
+JDBC templates; MCP's hard-coded Hikari settings are removed in favor of standard
+property binding. Deleted DB-only MCP/CLI profile files; no dependency/module/API
+change. The alternate Coin CLI scaffold was left unchanged. See
+[configuration details](COMPONENTS.md#shared-database-configuration--7-december-2026).
+
+**Verification:** Added five config-loading tests for profile selection,
+overrides and required external credentials. No build, compilation, tests or
+service startup executed, at the user's request. Static resource/import/key/XML
+checks and `git diff --check` passed. A clean build must remove stale deleted
+profile resources from targets. Prior 392-test and MCP startup results predate
+this refactor. [Verification scope](VERIFICATION.md#shared-database-properties-refactor--7-december-2026).
+No application database access, migration, live provider calls, commit or push.

@@ -12,6 +12,23 @@ Coin date/time contract: **`6d2d005` plus mapper/test changes**, reviewed **1 De
 
 ## Current state
 
+The **7 December 2026 blocker review** at `0120e42` reproduced three P1 issues:
+Coin imports duplicate transactions across overlapping exports, ISIN-only matching
+can silently select the wrong folio (or reject a valid second account), and the
+packaged MCP executable could not start because its configured main class was absent.
+See [reproduction evidence and verification limits](project-understanding/VERIFICATION.md#p1-blocker-review--7-december-2026).
+The MCP main-class issue was fixed later on 7 December and the rebuilt JAR passed
+dev-profile startup and HTTP health against disposable PostgreSQL; see
+[fix verification](project-understanding/VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
+The two Coin findings remain open.
+
+Later on 7 December, REST, MCP and batch CLI were changed to import shared
+profile-aware database properties from `trade-repository`. MCP's manual datasource
+and JDBC-template beans were removed. Credentials now have no fallback; module
+properties retain runtime-specific settings. See [configuration details](project-understanding/COMPONENTS.md#shared-database-configuration--7-december-2026).
+This refactor has only been statically reviewed; the user will run the clean build
+and tests. The successful build/startup checks above predate this change.
+
 The application implements session-authenticated mutual-fund CRUD, profile and
 recovery, portfolio/fund analytics, legacy trade/ledger CSV imports, and MCP read
 tools. The Coin importer is an unfinished rewrite. As of 30 November, the upload
@@ -116,13 +133,13 @@ checks and their limits are recorded in [Verification](project-understanding/VER
 
 | Area | Gap / what a future change must verify |
 |---|---|
-| Coin | File-only UI agrees with the 204 upload contract and the reader skips one header line; finish header validation and unambiguous account/fund resolution, define posting/replay/lifecycle policy and verify the complete browser-to-job flow before describing imports as usable |
+| Coin | P1 duplicate financial writes and wrong-folio matching reproduced on 7 December; preserve filename protection while adding transaction identity and unambiguous account/fund resolution. Header validation and posting/lifecycle policy also remain incomplete |
 | Schema deployment | Reconcile actual schema/Flyway history; October snapshots lacked V12 uniqueness and showed baseline 1 only; no current live check |
 | Batch | CLI selection is isolated and JDBC metadata is tested on H2; per-file deletion can still race; no source deduplication/archive/reject files; PostgreSQL CLI and restart behavior remain unverified |
-| MCP | Incorrect packaged main class; misspelled `veersion` property; transport/discovery and global access need verification |
+| MCP | Packaged main class fixed and dev startup/health verified on 7 December. Misspelled `veersion` property and transport-level discovery/global access still need verification |
 | UI | No recovery-enrollment screen, broker selector limited to first 100, latest-value overview uses one request per fund; no browser automation |
 | Portfolio | No duplicate-submission protection, optimistic locking or common CRUD transaction; status text never excludes transactions from totals |
-| Security | Externalize fallback credentials; no admin/audit workflow or login throttling; production TLS/cookie/email-origin settings need deployment review |
+| Security | Shared DB configuration requires external credentials; no admin/audit workflow or login throttling; production TLS/cookie/email-origin settings need deployment review |
 | Analytics | Benchmark comparisons use saved candles at recorded valuation dates only; no cash-flow-adjusted benchmark comparison or synchronized portfolio advanced-return history; unsupported return metrics remain unavailable |
 
 Before changing schema, check [migration guidance](../trade-repository/src/main/resources/db/migration/README.md).

@@ -81,11 +81,45 @@ CSV schemas, transactions, execution APIs and deletion hazards are documented in
 [Batch architecture](../../trade-batch-parent/ARCHITECTURE.md).
 
 [McpConfig](../../trade-mcp-server/src/main/java/com/trading/mcp/conf/McpConfig.java)
-provides Hikari/JDBC/tool callback wiring;
+provides only tool callback wiring; Spring Boot configures the datasource and
+JDBC templates from the shared database properties described below.
 [TradeMcpServerTools](../../trade-mcp-server/src/main/java/com/trading/mcp/tools/TradeMcpServerTools.java)
 and [TradeMcpServerResources](../../trade-mcp-server/src/main/java/com/trading/mcp/resources/TradeMcpServerResources.java)
 define the read interfaces. [MCP contracts](WORKFLOWS.md#mcp-contracts-and-independent-runtime)
 record SQL semantics and runtime gaps.
+
+## Shared database configuration — 7 December 2026
+
+**C:** REST, MCP and batch CLI now import
+[`classpath:db/application.properties`](../../trade-repository/src/main/resources/db/application.properties)
+through `spring.config.import` in each executable's `application.properties`.
+The existing repository dependency packages the shared resource. Spring Boot's
+Config Data loader also loads its sibling
+[`application-dev.properties`](../../trade-repository/src/main/resources/db/application-dev.properties)
+or [`application-prod.properties`](../../trade-repository/src/main/resources/db/application-prod.properties).
+Default profile is dev; URLs remain `postgresd/public` and `postgresp/public`.
+External `DB_USERNAME`/`DB_PASSWORD` supply credentials without embedded fallbacks;
+standard Spring datasource environment/command-line overrides take precedence.
+
+Shared settings include the PostgreSQL driver/dialect, disabled JPA DDL and
+Flyway/SQL initialization. REST retains migration policy options, ports, mail and
+uploads; CLI retains its Batch job/metadata controls. The alternate `coin.properties`
+scaffold is unchanged. MCP keeps its identity, port/binding, protocol and logging
+settings plus the shared import. Its DB-only profile files and CLI's equivalents
+were removed; REST's profile files retain only its port/mail/recovery settings.
+
+`McpConfig` no longer creates a custom `HikariDataSource` or
+`NamedParameterJdbcTemplate`. Boot autoconfiguration supplies these and
+`JdbcTemplate` like the other runtimes. MCP's previous hard-coded pool settings
+and driver `healthCheck` property are removed; standard `spring.datasource.hikari.*`
+configuration now controls the pool. No new dependency/module or repository/MCP
+contract change. The prior main-class fix is preserved.
+
+**Verification limit:** Five `SharedDatabasePropertiesTest` cases cover default/dev/prod
+selection, overrides and missing credentials without a DB connection. They are
+added but not executed or compiled; the user explicitly reserved the build.
+Only source/configuration checks and `git diff --check` ran. A clean build is
+needed to remove stale deleted profile resources from `target/classes`.
 
 ## Upstox historical candle service — 2 December 2026
 

@@ -6,6 +6,139 @@ Results below are dated execution records, not assertions about a running deploy
 The former Coin importer/tests were removed; historical success does not validate
 the unfinished replacement. Full earlier narratives remain in Git history.
 
+## P1 blocker review — 7 December 2026
+
+Investigated clean `0120e42a946f7a89359c605db06f236350c8cbb3` on
+`feature/batch-testing`. Scope: current checkout, including Coin persistence,
+owner-scoped REST/security, benchmark history, batch configuration and executable
+packaging. This was a review; no application code, schema or dependency was changed.
+
+The review found three P1 issues. Finding 3 was fixed in the subsequent
+[MCP follow-up](#mcp-packaged-main-class-fix--7-december-2026); findings 1 and 2 remain open.
+
+1. **Duplicate Coin transactions silently change financial totals.**
+   [CoinTransactionUploadJobService.runFile](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/service/CoinTransactionUploadJobService.java)
+   identifies a job by owner and original filename, while
+   [CoinRecordMutualFundTxnWriter.write](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/writer/CoinRecordMutualFundTxnWriter.java)
+   unconditionally calls the inserting
+   [OwnedTxnRepository.save](../../trade-repository/src/main/java/com/trading/repository/impl/OwnedTxnRepository.java).
+   **T:** Importing the same synthetic exchange order under two different filenames
+   completed both jobs, stored two transactions, and changed a single 100 amount
+   into a recorded sum of 200. Repeating an order twice within one CSV likewise
+   stored two rows. Stable source-transaction identity and database enforcement
+   are needed in addition to the user-selected filename replay protection.
+2. **Fund resolution can silently post to the wrong folio.**
+   [CoinRecordProcessor.process](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java)
+   calls owner-wide `findByIsin`;
+   [OwnedFundRepository.findByIsin](../../trade-repository/src/main/java/com/trading/repository/impl/OwnedFundRepository.java)
+   selects the lowest fund ID without matching account/folio/plan.
+   **T:** With two same-account funds sharing an ISIN and distinct synthetic folios,
+   a CSV row for the second folio completed but persisted under the first fund.
+   With the same ISIN in a second owned account, a valid row instead failed the
+   account guard even though the correct fund existed. Resolution must match
+   the account and source fund identity and reject unresolved ambiguity.
+3. **The packaged MCP service could not start (fixed in the follow-up).**
+   At the reviewed baseline, [trade-mcp-server/pom.xml](../../trade-mcp-server/pom.xml) configured
+   `com.trading.mcp.server.TradeMcpServerApplication`, but the actual
+   [application class](../../trade-mcp-server/src/main/java/com/trading/TradeMcpServerApplication.java)
+   is `com.trading.TradeMcpServerApplication`.
+   **R, before the fix:** The freshly packaged JAR's manifest contained the incorrect `Start-Class`;
+   `java -jar trade-mcp-server/target/trade-mcp-server-0.0.1-SNAPSHOT.jar`
+   exited 1 with `ClassNotFoundException` before Spring or database startup.
+
+The Coin reproductions ran the production launcher, reader, processor, writer and
+owned JDBC repositories on a disposable PostgreSQL 16 container. The fixture used
+synthetic data and the same migration subset/V19 baseline plus V20 as
+`PostgresCoinPersistenceIntegrationTest`; optional candle enrichment returned empty
+IDs to avoid provider calls. Four reproduction scenarios confirmed the two defects and their
+variants. Temporary harness: `/tmp/BlockerReviewProbe.java`; evidence:
+`/tmp/blocker-review-probe.log`. This does not verify a fresh V1–V20 installation.
+
+**T:** `npm --prefix trade-ui test` passed all 133 tests, and
+`npm --prefix trade-ui run build` passed. Logs: `/tmp/blocker-review-ui.log` and
+`/tmp/blocker-review-ui-build.log`. The initial sandbox attempts were blocked by
+Mockito JVM attachment and the UI test's loopback listener; permitted external
+runs resolved those restrictions. Docker Desktop was initially stopped and was
+started for the disposable PostgreSQL checks.
+
+**T:** Final `mvn -o verify -Pdev` passed all nine reactor projects and 392 tests
+(36 repository, 61 batch core, 4 CLI, 291 REST), with zero failures/errors/skips.
+Log: `/tmp/blocker-review-maven.log`. The V16 retirement tests now pass; the dated
+4 December failures below are historical. Existing suites do not detect the
+reproduced duplicate/wrong-folio behavior or launch the packaged MCP JAR.
+
+**Limits:** No application database was inspected or modified, no live Upstox
+request was made, and no application service was restarted or deployed. No
+commit/push. This review does not establish that all other code is defect-free.
+
+## MCP packaged main-class fix — 7 December 2026
+
+Baseline `0120e42a946f7a89359c605db06f236350c8cbb3` on `feature/batch-testing`,
+preserving the preceding uncommitted blocker-review documentation. The user
+requested correction of the POM, a full project build and resolution of issue 3.
+
+**C:** [trade-mcp-server/pom.xml](../../trade-mcp-server/pom.xml) now configures
+`com.trading.TradeMcpServerApplication`, the existing application class, for Spring
+Boot packaging. No module/dependency/API change. The `PropertiesLauncher`
+workaround is no longer required; the ordinary dev command is:
+
+```bash
+java -jar trade-mcp-server/target/trade-mcp-server-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev
+```
+
+**R:** A temporary smoke harness checked the rebuilt JAR's `Start-Class` and
+presence of the corresponding class, then executed ordinary `java -jar` with
+`--spring.profiles.active=dev`, a disposable PostgreSQL 16 datasource and an
+ephemeral loopback port. The application started, registered four tools and one
+resource, and returned HTTP 200 with `{"status":"UP"}` from `/actuator/health`.
+The harness then stopped the process and container. No loader/main-class override
+was used. Evidence: `/tmp/McpJarSmoke.java`, `/tmp/mcp-main-class-smoke.log` and
+`/tmp/mcp-main-class-startup.log`.
+
+**T:** Full `mvn -o -Pdev clean verify` passed all nine reactor projects and
+392 tests (36 repository, 61 batch core, 4 CLI, 291 REST), with zero failures,
+errors or skips and no JaCoCo class mismatches. This is a clean rebuild of the
+corrected POM, not the earlier review build. Log:
+`/tmp/mcp-main-class-full-verify.log`. `git diff --check` passed.
+
+**T:** Frontend production build passed:
+`npm --prefix trade-ui run build` (`/tmp/mcp-main-class-ui-build.log`).
+UI tests were not repeated for this POM-only fix; their earlier 133-test review
+result remains dated separately above.
+
+**Limits:** No application database access or migration, live Upstox request,
+existing service restart, deployment, commit or push. MCP client handshake,
+tool calls and resource reads were not tested. The two Coin P1 findings remain
+open; this follow-up addresses MCP issue 3 only.
+
+## Shared database properties refactor — 7 December 2026
+
+At `0120e42a946f7a89359c605db06f236350c8cbb3` on `feature/batch-testing`,
+preserved the earlier uncommitted review/main-class fix. The user requested shared
+DB application properties, MCP-only local configuration and the necessary code
+refactor, explicitly reserving the build for themselves.
+
+**C:** REST, batch CLI and MCP import `classpath:db/application.properties` from
+`trade-repository`, with its dev/prod siblings supplying the database URLs.
+Credentials are external with no fallback. MCP's manual datasource/JDBC beans and
+its DB-only profile files were removed; module-specific settings stay local.
+See [configuration and source links](COMPONENTS.md#shared-database-configuration--7-december-2026).
+
+**Static checks:** All three imports point to the shared files, duplicated
+datasource keys are absent from the executable application properties, deleted
+MCP/CLI profiles are absent, changed POM XML remains parseable, and `git diff --check`
+passes. Source review checked the Config Data API against the local Boot 4.0.6
+source archive. These checks do not establish compilation or runtime success.
+
+**Not executed:** No Maven build/compile/test, frontend build/test or service/DB
+startup was run. Five newly added
+[`SharedDatabasePropertiesTest`](../../trade-repository/src/test/java/com/trading/repository/config/SharedDatabasePropertiesTest.java)
+cases are uncompiled and unexecuted. Earlier successful builds and MCP startup
+checks above predate this refactor and do not verify it. The user's suggested
+next check is `mvn -o -Pdev clean verify`; **clean** removes the deleted profile
+files from old `target/classes` directories. No migration, live provider request,
+commit or push.
+
 ## Shared Upstox candle persistence — 3 December 2026
 
 At `0ee617cf7f9ae588442fac409c251c0fdb4ef1cf` on `feature/batch-testing`,
@@ -492,8 +625,8 @@ The earlier 206-test run was the latest executed backend result at that date.
 - Legacy batch on PostgreSQL, restart recovery, complete skip-policy coverage and
   multi-file deletion safety. The new split tests exercise H2 execution and metadata;
   they do not establish these remaining behaviors.
-- Corrected MCP packaged startup, tool/resource discovery, generated schemas and
-  Java mapper behavior through the transport.
+- MCP tool/resource discovery, generated schemas and Java mapper behavior through
+  the transport. Packaged startup and HTTP health were verified on 7 December 2026.
 - Browser event/layout/accessibility automation. UI tests use helper tests, mocked
   fetch, SSR and temporary loopback proxy servers; they are not browser E2E checks.
 

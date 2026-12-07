@@ -49,7 +49,7 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 				<configuration>
-					<mainClass>com.trading.mcp.server.TradeMcpServerApplication</mainClass>
+					<mainClass>com.trading.TradeMcpServerApplication</mainClass>
 				</configuration>
 			</plugin>
 
