@@ -323,6 +323,119 @@ class PostgresCoinPersistenceIntegrationTest {
     }
 
     @Test
+    void sameAccountAndIsinSelectsTheSourceFolioInsteadOfTheFirstFund() throws Exception {
+        long secondFund = createFund(42, ownedAccountId(), "TESTISIN", "0002");
+        upload(row(1).replace(",0001,", ",0002,"), 204);
+        assertThat(repositories.transactions(42).countByMutualFundId(secondFund)).isEqualTo(1);
+        assertThat(repositories.transactions(42).countByMutualFundId(ownedFund)).isEqualTo(1);
+        assertThat(repositories.funds(42).findById(ownedFund).getFolioNumber()).isEqualTo("0001");
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void sameIsinAndFolioInASecondAccountUsesThatAccountsFund() throws Exception {
+        long secondFund = createFund(42, "SECOND-ACCOUNT", "TESTISIN");
+        upload(row(1).replace("SYNTHETIC", "SECOND-ACCOUNT"), 204);
+        assertThat(repositories.transactions(42).countByMutualFundId(secondFund)).isEqualTo(1);
+        assertThat(repositories.transactions(42).countByMutualFundId(ownedFund)).isEqualTo(1);
+        assertThat(repositories.funds(42).count()).isEqualTo(2);
+        assertLastExecution("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void newFoliosOfTheSameIsinAreCreatedSeparatelyAndReusedAcrossBatches() throws Exception {
+        upload(file(251, i -> row(i).replace(",0001,", i % 2 == 0 ? ",0002," : ",0003,")), 204);
+        List<MutualFund> funds = repositories.funds(42).findByBrokerAccountId(ownedAccountId(), new PageRequest(0, 10));
+        assertThat(funds).extracting(MutualFund::getFolioNumber).containsExactly("0001", "0003", "0002");
+        for (MutualFund fund : funds) {
+            long expected = switch (fund.getFolioNumber()) {
+                case "0002" -> 125;
+                case "0003" -> 126;
+                default -> 1;
+            };
+            assertThat(repositories.transactions(42).countByMutualFundId(fund.getMutualFundId())).isEqualTo(expected);
+        }
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void sameIsinInAnotherAccountDoesNotPreventCreatingAMissingFundHere() throws Exception {
+        long otherFund = createFund(42, "SECOND-ACCOUNT", "SECOND-ISIN");
+        upload(row(1).replace("TESTISIN", "SECOND-ISIN"), 204);
+        List<MutualFund> funds = repositories.funds(42).findByBrokerAccountId(ownedAccountId(), new PageRequest(0, 10));
+        MutualFund created = funds.stream().filter(fund -> "SECOND-ISIN".equals(fund.getIsin())).findFirst().orElseThrow();
+        assertThat(repositories.transactions(42).countByMutualFundId(created.getMutualFundId())).isEqualTo(1);
+        assertThat(repositories.transactions(42).countByMutualFundId(otherFund)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"duplicate-fund", "ambiguous-account", "unknown-folio", "plan-conflict"})
+    void lateIdentityFailureRollsBackNewFundsAndTransactionsAndAllowsCorrectedRetry(String scenario) throws Exception {
+        long problemId;
+        String error;
+        switch (scenario) {
+            case "duplicate-fund" -> {
+                problemId = createFund(42, ownedAccountId(), "TESTISIN", "0001");
+                error = "AMBIGUOUS_FUND";
+            }
+            case "ambiguous-account" -> {
+                MutualFundBrokerAccount account = new MutualFundBrokerAccount();
+                account.setBrokerName("Another broker");
+                account.setAccountId("AMBIGUOUS-CLIENT");
+                repositories.brokers(42).save(account);
+                problemId = account.getId();
+                account = new MutualFundBrokerAccount();
+                account.setBrokerName("Zerodha Coin");
+                account.setAccountId("AMBIGUOUS-CLIENT");
+                repositories.brokers(42).save(account);
+                error = "AMBIGUOUS_ACCOUNT";
+            }
+            case "unknown-folio" -> {
+                problemId = createFund(42, ownedAccountId(), "INCOMPLETE-ISIN", null);
+                error = "INCOMPLETE_FUND_IDENTITY";
+            }
+            default -> {
+                problemId = ownedFund;
+                jdbc.update("UPDATE mutual_fund SET plan='Regular' WHERE mutual_fund_id=?", problemId);
+                error = "FUND_PLAN_CONFLICT";
+            }
+        }
+        long initialFunds = repositories.funds(42).count();
+        String csv = file(251, i -> {
+            if (i != 151) return row(i).replace("TESTISIN", "NEWISIN");
+            return switch (scenario) {
+                case "ambiguous-account" -> row(i).replace("SYNTHETIC", "AMBIGUOUS-CLIENT");
+                case "unknown-folio" -> row(i).replace("TESTISIN", "INCOMPLETE-ISIN");
+                default -> row(i);
+            };
+        });
+        upload(csv, 500);
+        assertThat(repositories.funds(42).count()).isEqualTo(initialFunds);
+        assertThat(repositories.funds(42).findByIsin("NEWISIN")).isEmpty();
+        assertThat(repositories.transactions(42).count()).isEqualTo(1);
+        assertThat(repositories.transactions(43).count()).isEqualTo(1);
+        assertLastExecution("FAILED", 0, 1);
+        String failure = jdbc.queryForObject("SELECT exit_message FROM batch_step_execution ORDER BY step_execution_id DESC LIMIT 1", String.class);
+        assertThat(failure).contains(error).doesNotContain("SYNTHETIC", "TESTISIN", "AMBIGUOUS-CLIENT", "INCOMPLETE-ISIN");
+        switch (scenario) {
+            case "duplicate-fund" -> repositories.funds(42).deleteById(problemId);
+            case "ambiguous-account" -> repositories.brokers(42).deleteById(problemId);
+            case "unknown-folio" -> jdbc.update("UPDATE mutual_fund SET folio_number='0001' WHERE mutual_fund_id=?", problemId);
+            default -> jdbc.update("UPDATE mutual_fund SET plan='Direct' WHERE mutual_fund_id=?", problemId);
+        }
+        upload(csv, 204);
+        assertThat(repositories.transactions(42).count()).isEqualTo(252);
+        assertThat(repositories.transactions(42).countByMutualFundId(
+                repositories.funds(42).findByIsin("NEWISIN").orElseThrow().getMutualFundId())).isEqualTo(250);
+        assertThat(jdbc.queryForList("SELECT status FROM batch_job_execution ORDER BY job_execution_id", String.class))
+                .containsExactly("FAILED", "COMPLETED");
+        assertLastExecution("COMPLETED", 1, 0);
+        assertStagingRemoved();
+    }
+
+    @Test
     void realWriterAndRepositoryRejectForgedForeignFundIdsAndRollBackPriorWrites() {
         CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(repositories.transactions(42), candles);
         TransactionTemplate transaction = new TransactionTemplate(new JdbcTransactionManager(jdbc.getDataSource()));
@@ -415,12 +528,20 @@ class PostgresCoinPersistenceIntegrationTest {
         account.setBrokerName("Zerodha Coin");
         account.setAccountId(client);
         repositories.brokers(owner).save(account);
+        return createFund(owner, account.getId(), isin, "0001");
+    }
+
+    private long ownedAccountId() {
+        return repositories.funds(42).findById(ownedFund).getBrokerAccountId();
+    }
+
+    private long createFund(long owner, long accountId, String isin, String folio) {
         MutualFund fund = new MutualFund();
-        fund.setBrokerAccountId(account.getId());
+        fund.setBrokerAccountId(accountId);
         fund.setMutualFundName("Synthetic fund");
         fund.setIsin(isin);
         fund.setPlan("Direct");
-        fund.setFolioNumber("0001");
+        fund.setFolioNumber(folio);
         return repositories.funds(owner).save(fund).getMutualFundId();
     }
 

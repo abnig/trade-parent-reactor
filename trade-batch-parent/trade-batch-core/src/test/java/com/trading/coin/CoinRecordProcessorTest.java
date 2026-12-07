@@ -3,6 +3,7 @@ package com.trading.coin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,9 +15,15 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
-import java.util.Optional;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.batch.core.job.parameters.JobParametersBuilder;
 import org.springframework.batch.core.job.parameters.JobParameters;
 import com.trading.coin.batch.model.outbound.BaseOutbound;
@@ -51,7 +58,7 @@ class CoinRecordProcessorTest {
     @Test
     void existingFundProducesOnlyALinkedTransactionWithAllSourceFacts() {
         MutualFund fund = fund(10L);
-        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.of(fund));
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund));
         List<BaseOutbound> outputs = processor.process(record);
         assertThat(outputs).singleElement().isInstanceOfSatisfying(MutualFundTxnOutbound.class, txn -> {
             assertThat(txn.getMutualFundId()).isEqualTo(99L);
@@ -67,15 +74,16 @@ class CoinRecordProcessorTest {
             assertThat(txn.getTag()).isEqualTo("tag");
         });
         verify(brokers).findbyOwnerUserId(42L);
-        verify(funds).findByIsin("TESTISIN");
+        verify(funds).findByBrokerAccountIdAndIsin(10L, "TESTISIN");
         verifyNoMoreInteractions(brokers, funds);
     }
 
     @Test
     void processingRecordsAreFilteredBeforeAnyMasterLookup() {
         record.setStatus("PROCESSING");
-        record.setClientId("UNKNOWN");
-        record.setIsin("MISSING");
+        record.setClientId(null);
+        record.setIsin("N/A");
+        record.setFolioNumber(" ");
         record.setAmount(null);
         record.setUnits(null);
         record.setNav(null);
@@ -86,7 +94,7 @@ class CoinRecordProcessorTest {
 
     @Test
     void missingFundIsSavedFromBrokerageFactsAndItsReturnedIdLinksTheTransaction() {
-        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.empty());
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of());
         when(funds.save(any(MutualFund.class))).thenAnswer(call -> {
             MutualFund created = call.getArgument(0);
             assertThat(created.getBrokerAccountId()).isEqualTo(10L);
@@ -104,7 +112,7 @@ class CoinRecordProcessorTest {
 
     @Test
     void fundSaveFailureDoesNotExposeDatabaseDetails() {
-        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.empty());
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of());
         when(funds.save(any(MutualFund.class))).thenThrow(new IllegalStateException("private row"));
         assertThatThrownBy(() -> processor.process(record))
                 .hasMessage("COIN_FUND_WRITE_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
@@ -114,29 +122,198 @@ class CoinRecordProcessorTest {
     void missingAccountIsRejectedBeforeFundLookup() {
         when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of());
         assertThatThrownBy(() -> processor.process(record))
-                .isInstanceOf(IllegalArgumentException.class).hasMessage("Coin broker account not found");
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("ACCOUNT_NOT_FOUND");
         verifyNoInteractions(funds);
     }
 
     @Test
     void aFundUnderAnotherAccountCannotBeUsed() {
-        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.of(fund(11L)));
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund(11L)));
         assertThatThrownBy(() -> processor.process(record))
-                .hasMessage("Coin mutual fund does not belong to the matched account");
+                .hasMessage("FUND_IDENTITY_MISMATCH");
     }
 
     @Test
     void anUnpersistedFundCannotBeUsed() {
         MutualFund fund = fund(10L);
         fund.setMutualFundId(null);
-        when(funds.findByIsin("TESTISIN")).thenReturn(Optional.of(fund));
-        assertThatThrownBy(() -> processor.process(record)).hasMessage("Coin mutual fund has no persistent ID");
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("UNPERSISTED_FUND");
+    }
+
+    @Test
+    void folioMatchDoesNotSelectTheFirstIsinCandidateOrUseSchemeName() {
+        MutualFund first = fund(10L);
+        first.setMutualFundId(98L);
+        first.setFolioNumber("123");
+        MutualFund exact = fund(10L);
+        exact.setMutualFundName("An older display name");
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(first, exact));
+        assertLinkedFund(99L);
+        verify(funds, never()).save(any());
+        assertThat(exact.getMutualFundName()).isEqualTo("An older display name");
+    }
+
+    @Test
+    void differingCompleteFoliosAllowCreatingTheSourceFolio() {
+        MutualFund existing = fund(10L);
+        existing.setFolioNumber("123");
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(existing));
+        when(funds.save(any())).thenReturn(fund(10L));
+        assertLinkedFund(99L);
+        verify(funds).save(any());
+        assertThat(existing.getFolioNumber()).isEqualTo("123");
+    }
+
+    @Test
+    void secondAccountIsPassedToTheRepositoryForTheSameIsin() {
+        MutualFundBrokerAccount other = new MutualFundBrokerAccount();
+        other.setId(11L);
+        other.setAccountId("SECOND");
+        MutualFundBrokerAccount first = new MutualFundBrokerAccount();
+        first.setId(10L);
+        first.setAccountId("SYNTHETIC");
+        when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(first, other));
+        record.setClientId("SECOND");
+        when(funds.findByBrokerAccountIdAndIsin(11L, "TESTISIN")).thenReturn(List.of(fund(11L)));
+        assertLinkedFund(99L);
+        verify(funds).findByBrokerAccountIdAndIsin(11L, "TESTISIN");
+        verifyNoMoreInteractions(funds);
+    }
+
+    @Test
+    void ambiguousAccountsFailBeforeFundLookup() {
+        MutualFundBrokerAccount first = new MutualFundBrokerAccount();
+        first.setId(10L);
+        first.setAccountId("SYNTHETIC");
+        MutualFundBrokerAccount second = new MutualFundBrokerAccount();
+        second.setId(11L);
+        second.setAccountId("SYNTHETIC");
+        when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(first, second));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("AMBIGUOUS_ACCOUNT").hasNoCause();
+        verifyNoInteractions(funds);
+    }
+
+    @Test
+    void accountWithoutPersistentIdFailsBeforeFundLookup() {
+        MutualFundBrokerAccount account = new MutualFundBrokerAccount();
+        account.setAccountId("SYNTHETIC");
+        when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(account));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("INCOMPLETE_ACCOUNT_IDENTITY");
+        verifyNoInteractions(funds);
+    }
+
+    @Test
+    void duplicateExactIdentitiesCannotBeDisambiguatedUsingPlan() {
+        MutualFund second = fund(10L);
+        second.setMutualFundId(100L);
+        second.setPlan("Regular");
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund(10L), second));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("AMBIGUOUS_FUND").hasNoCause();
+        verify(funds, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSourceIdentities")
+    void incompleteSourceIdentityFailsBeforeMasterLookups(BiConsumer<CoinRecord, String> field, String value) {
+        field.accept(record, value);
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("INCOMPLETE_FUND_IDENTITY").hasNoCause();
+        verifyNoInteractions(brokers, funds);
+    }
+
+    private static Stream<Arguments> invalidSourceIdentities() {
+        List<BiConsumer<CoinRecord, String>> fields = List.of(
+                CoinRecord::setClientId, CoinRecord::setIsin, CoinRecord::setFolioNumber);
+        return fields.stream().flatMap(field -> Stream.of(null, "", " ", "N/A", " padded", "padded ", "\tvalue")
+                .map(value -> Arguments.of(field, value)));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "N/A", " 000123"})
+    void incompleteLegacyFolioBlocksCreationButNotAnExactCompleteMatch(String folio) {
+        MutualFund legacy = fund(10L);
+        legacy.setFolioNumber(folio);
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(legacy));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("INCOMPLETE_FUND_IDENTITY");
+        verify(funds, never()).save(any());
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(legacy, fund(10L)));
+        assertLinkedFund(99L);
+        verify(funds, never()).save(any());
+        assertThat(legacy.getFolioNumber()).isEqualTo(folio);
+    }
+
+    @Test
+    void conflictingPlanFailsWithoutCreatingOrUpdatingAFund() {
+        MutualFund fund = fund(10L);
+        fund.setPlan("Regular");
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("FUND_PLAN_CONFLICT");
+        verify(funds, never()).save(any());
+        verify(funds, never()).update(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" "})
+    void missingPlanOnEitherSideDoesNotOverwriteAnExactMatch(String plan) {
+        MutualFund fund = fund(10L);
+        fund.setPlan(plan);
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund));
+        assertLinkedFund(99L);
+        assertThat(fund.getPlan()).isEqualTo(plan);
+        fund.setPlan("Direct");
+        record.setPlan(plan);
+        assertLinkedFund(99L);
+        assertThat(fund.getPlan()).isEqualTo("Direct");
+        verify(funds, never()).save(any());
+        verify(funds, never()).update(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"account", "isin", "folio", "id", "plan", "null"})
+    void newlySavedFundMustStillMatchTheCompleteSourceIdentity(String mismatch) {
+        MutualFund saved = fund(10L);
+        switch (mismatch) {
+            case "account" -> saved.setBrokerAccountId(11L);
+            case "isin" -> saved.setIsin("OTHER");
+            case "folio" -> saved.setFolioNumber("123");
+            case "id" -> saved.setMutualFundId(null);
+            case "plan" -> saved.setPlan("Regular");
+            default -> saved = null;
+        }
+        when(funds.save(any())).thenReturn(saved);
+        String error = switch (mismatch) {
+            case "null", "id" -> "UNPERSISTED_FUND";
+            case "plan" -> "FUND_PLAN_CONFLICT";
+            default -> "FUND_IDENTITY_MISMATCH";
+        };
+        assertThatThrownBy(() -> processor.process(record)).hasMessage(error).hasNoCause();
+    }
+
+    @Test
+    void lookupFailuresDoNotExposePrivateDatabaseDetails() {
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN"))
+                .thenThrow(new IllegalStateException("private row"));
+        assertThatThrownBy(() -> processor.process(record))
+                .hasMessage("COIN_FUND_LOOKUP_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
+        when(brokers.findbyOwnerUserId(42L)).thenThrow(new IllegalStateException("private account"));
+        assertThatThrownBy(() -> processor.process(record))
+                .hasMessage("COIN_ACCOUNT_LOOKUP_FAILED: DATABASE_OR_INPUT_FAILURE").hasNoCause();
+    }
+
+    private void assertLinkedFund(long id) {
+        assertThat(processor.process(record)).singleElement().isInstanceOfSatisfying(MutualFundTxnOutbound.class,
+                transaction -> assertThat(transaction.getMutualFundId()).isEqualTo(id));
     }
 
     private static MutualFund fund(long accountId) {
         MutualFund fund = new MutualFund();
         fund.setMutualFundId(99L);
         fund.setBrokerAccountId(accountId);
+        fund.setIsin("TESTISIN");
+        fund.setFolioNumber("000123");
+        fund.setPlan("Direct");
         return fund;
     }
 

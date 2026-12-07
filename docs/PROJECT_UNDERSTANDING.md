@@ -20,14 +20,23 @@ See [reproduction evidence and verification limits](project-understanding/VERIFI
 The MCP main-class issue was fixed later on 7 December and the rebuilt JAR passed
 dev-profile startup and HTTP health against disposable PostgreSQL; see
 [fix verification](project-understanding/VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
-The two Coin findings remain open.
+The Coin identity finding is fixed in the working changes on
+`fix/coin-folio-identity`, based on `main` at `f7b2be9`. The approved
+[account and folio matching plan](COIN_FUND_IDENTITY_FIX_PLAN.md) is implemented:
+owner/account/ISIN/folio matching, ambiguity rejection, plan consistency and
+creation of genuinely missing complete identities. PostgreSQL regressions reproduce
+both prior failures and pass with the fix; see
+[verification and remaining limits](project-understanding/VERIFICATION.md#coin-account-and-folio-identity-fix--7-december-2026).
+Transaction-level deduplication remains an open P1. `main` has no new commits.
 
 Later on 7 December, REST, MCP and batch CLI were changed to import shared
 profile-aware database properties from `trade-repository`. MCP's manual datasource
 and JDBC-template beans were removed. Credentials now have no fallback; module
 properties retain runtime-specific settings. See [configuration details](project-understanding/COMPONENTS.md#shared-database-configuration--7-december-2026).
-This refactor has only been statically reviewed; the user will run the clean build
-and tests. The successful build/startup checks above predate this change.
+The initial refactor was statically reviewed with builds left to the user. The later
+Coin identity implementation's full clean build passed all 450 backend tests,
+including shared-DB configuration tests. The earlier packaged startup check still
+predates the shared-properties change; no new packaged-service smoke test was run.
 
 The application implements session-authenticated mutual-fund CRUD, profile and
 recovery, portfolio/fund analytics, legacy trade/ledger CSV imports, and MCP read
@@ -133,7 +142,7 @@ checks and their limits are recorded in [Verification](project-understanding/VER
 
 | Area | Gap / what a future change must verify |
 |---|---|
-| Coin | P1 duplicate financial writes and wrong-folio matching reproduced on 7 December; preserve filename protection while adding transaction identity and unambiguous account/fund resolution. Header validation and posting/lifecycle policy also remain incomplete |
+| Coin | Wrong-folio/second-account matching fixed with ambiguity rejection; transaction duplication remains P1. Cross-process fund creation uniqueness, legacy reconciliation, header validation and posting/lifecycle policy remain incomplete |
 | Schema deployment | Reconcile actual schema/Flyway history; October snapshots lacked V12 uniqueness and showed baseline 1 only; no current live check |
 | Batch | CLI selection is isolated and JDBC metadata is tested on H2; per-file deletion can still race; no source deduplication/archive/reject files; PostgreSQL CLI and restart behavior remain unverified |
 | MCP | Packaged main class fixed and dev startup/health verified on 7 December. Misspelled `veersion` property and transport-level discovery/global access still need verification |

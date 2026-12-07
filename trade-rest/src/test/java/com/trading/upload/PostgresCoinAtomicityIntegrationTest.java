@@ -2,6 +2,7 @@ package com.trading.upload;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -12,7 +13,6 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -75,8 +75,15 @@ class PostgresCoinAtomicityIntegrationTest {
             MutualFund fund = new MutualFund();
             fund.setMutualFundId(99L);
             fund.setBrokerAccountId(10L);
-            when(funds.findByIsin(anyString())).thenAnswer(call ->
-                    "MISSING".equals(call.getArgument(0)) ? Optional.of(new MutualFund()) : Optional.of(fund));
+            fund.setIsin("TESTISIN");
+            fund.setFolioNumber("0001");
+            fund.setPlan("Direct");
+            MutualFund unpersisted = new MutualFund();
+            unpersisted.setBrokerAccountId(10L);
+            unpersisted.setIsin("MISSING");
+            unpersisted.setFolioNumber("0001");
+            when(funds.findByBrokerAccountIdAndIsin(eq(10L), anyString())).thenAnswer(call ->
+                    "MISSING".equals(call.getArgument(1)) ? List.of(unpersisted) : List.of(fund));
             beans.registerSingleton("funds", funds);
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();

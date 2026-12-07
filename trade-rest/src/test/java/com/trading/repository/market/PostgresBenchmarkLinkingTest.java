@@ -98,6 +98,8 @@ class PostgresBenchmarkLinkingTest {
         fund.setBrokerAccountId(account.getId());
         fund.setMutualFundName("Synthetic fund");
         fund.setIsin("TESTISIN");
+        fund.setFolioNumber("0001");
+        fund.setPlan("Direct");
         fundId = repositories.funds(42).save(fund).getMutualFundId();
 
         HistoryV3Api api = new HistoryV3Api() {

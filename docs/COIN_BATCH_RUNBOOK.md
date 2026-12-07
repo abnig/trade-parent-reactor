@@ -126,7 +126,9 @@ the existing REST semaphore remains process-local.
 ## Missing funds, runtime routing and whole-file atomicity
 
 On 2 December 2026, the user superseded missing-fund rejection: treat the brokerage
-file as authoritative for new funds. On an absent owner-scoped ISIN lookup,
+file as authoritative for new funds. Since the 7 December identity fix, when the
+complete owner/account/ISIN/folio identity is absent and no incomplete legacy
+folio makes that absence ambiguous,
 `CoinRecordProcessor` saves a `MutualFund` with the matched broker account ID and
 the source ISIN, scheme name, plan and folio number. It uses the repository's returned
 ID for the transaction. Saving immediately allows subsequent rows to find the new
@@ -157,11 +159,21 @@ are processing diagnostics, not a substitute for a committed import receipt.
 Longer files hold one database transaction for their full processing duration;
 benchmark transaction duration/locks before production deployment.
 
-The processor no longer creates fund or broker outputs. It sets the saved or existing fund's
-ID on each transaction and fails safely if the returned fund belongs to another
-account. The existing owner-wide `findByIsin` still selects one result; this guard
-prevents cross-account use but can reject a file when another valid match exists.
-Resolving ambiguity and folio/plan identity remains open.
+The processor emits only linked transactions. The approved
+[7 December identity rules](COIN_FUND_IDENTITY_FIX_PLAN.md#3-approved-matching-rules)
+require exactly one owner/client account and exactly one account/ISIN/folio match.
+`findByBrokerAccountIdAndIsin` returns all scoped candidates so duplicate exact
+identities are rejected instead of selecting the first. Different complete folios
+permit creation; an unknown legacy folio blocks creation unless a unique complete
+match already exists. Conflicting nonblank plans fail; missing plans do not trigger
+metadata updates. The returned saved fund ID and identity are checked before linking.
+
+After the `PROCESSING` filter, source client ID, ISIN and folio must be nonblank,
+not the literal `N/A`, and have no leading/trailing whitespace. Identifiers retain
+their case, punctuation and leading zeros. Safe identity errors fail the whole file;
+lookup/write failures are sanitized. The prior `findByIsin` API remains available
+for other callers, but the importer no longer uses it. No schema uniqueness or
+cross-process creation guarantee is added, and prior wrong links are not repaired.
 
 [`CoinRecordOutboundClassifier`](../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/classifier/CoinRecordOutboundClassifier.java)
 classifies each element, including subclasses, through Spring `SubclassClassifier`.
@@ -227,12 +239,9 @@ decisions from open policy. Source review also found these draft-code gaps:
 
 - The reader skips the first header line. Header names/order and missing/duplicate/
   extra-column validation remain unimplemented.
-- [OwnedFundRepository.findByIsin](../trade-repository/src/main/java/com/trading/repository/impl/OwnedFundRepository.java)
-  restricts by owner but selects the first ISIN match with `LIMIT 1`; it does not
-  constrain the matched broker account or folio. The processor must resolve a unique
-  fund within the intended account/folio/plan. The current processor checks the
-  returned account ID before assigning the existing fund ID; this does not resolve
-  ambiguous matches.
+- Account/ISIN/folio matching now rejects ambiguity. Cross-process creation races,
+  legacy identity reconciliation and any historical wrong-link repair remain separate
+  work; no fund tuple uniqueness constraint has been added.
 - Mode/status/required-field and posting-date validation, transaction-level duplicate protection, replay,
   lifecycle handling and error reporting are not implemented end to end.
 - Add coverage for the remaining posting and identity rules as those rules are defined.
@@ -289,7 +298,8 @@ records their scope and logs.
 Missing funds are now created from brokerage facts and the file is one transaction.
 Missing broker accounts remain rejected. Remaining decisions:
 
-1. Define broker/account/folio/plan/ISIN identity and ambiguity handling.
+1. Identity matching is implemented as approved on 7 December. Define reconciliation
+   of rejected legacy records and database-backed cross-process fund uniqueness.
 2. Define header validation and remaining normalization rules. Date/time format is
    confirmed: required `dd/MM/yyyy` and English `hh:mm AM/PM`, with strict parsing.
 3. `PROCESSING` rows are ignored. Define remaining status eligibility and lifecycle
@@ -305,9 +315,8 @@ Missing broker accounts remain rejected. Remaining decisions:
 
 ### Acceptance evidence still required
 
-- Unambiguous broker/account/folio/plan matching and posting eligibility. Existing-fund
-  persistence and ownership have real PostgreSQL coverage;
-  matching across ambiguous folios/plans remains open.
+- Remaining posting eligibility. Account/ISIN/folio matching, ambiguous-account/fund
+  rejection, plan conflicts and whole-file rollback/retry have PostgreSQL coverage.
 - Overlapping exports, multi-process concurrent imports, unchanged and conflicting
   transactions, and permitted status transitions without duplicate portfolio effects.
   Completed-filename rejection and owner-isolated filenames are already tested.

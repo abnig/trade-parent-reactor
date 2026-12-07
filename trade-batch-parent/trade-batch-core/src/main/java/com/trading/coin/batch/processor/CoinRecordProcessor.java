@@ -19,7 +19,7 @@ import com.trading.model.enums.TransactionType;
 import com.trading.repository.MutualFundBrokerAccountRepository;
 import com.trading.repository.MutualFundRepository;
 
-/** Filters processing orders, then resolves or creates funds for remaining records. */
+/** Resolves an unambiguous owner/account/ISIN/folio identity before linking a transaction. */
 public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseOutbound>>, StepExecutionListener {
     private Long loggedInUser;
     private final MutualFundBrokerAccountRepository brokers;
@@ -36,18 +36,13 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
             return null;
         }
 
-        MutualFundBrokerAccount account = brokers.findbyOwnerUserId(loggedInUser).stream()
-                .filter(candidate -> Objects.equals(candidate.getAccountId(), item.getClientId()))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Coin broker account not found"));
-        MutualFund fund = funds.findByIsin(item.getIsin())
-                .orElseGet(() -> createFund(item, account));
-        if (!Objects.equals(fund.getBrokerAccountId(), account.getId())) {
-            throw new IllegalArgumentException("Coin mutual fund does not belong to the matched account");
+        if (!usableIdentifier(item.getClientId()) || !usableIdentifier(item.getIsin())
+                || !usableIdentifier(item.getFolioNumber())) {
+            throw new IllegalArgumentException("INCOMPLETE_FUND_IDENTITY");
         }
-        if (fund.getMutualFundId() == null) {
-            throw new IllegalArgumentException("Coin mutual fund has no persistent ID");
-        }
+        MutualFundBrokerAccount account = resolveAccount(item.getClientId());
+        MutualFund fund = resolveFund(item, account);
+        validateResolvedFund(fund, item, account);
 
         MutualFundTxnOutbound transaction = new MutualFundTxnOutbound();
         transaction.setMutualFundId(fund.getMutualFundId());
@@ -62,6 +57,60 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
         transaction.setRemarks(item.getRemarks());
         transaction.setTag(item.getTag());
         return List.of(transaction);
+    }
+
+    private MutualFundBrokerAccount resolveAccount(String clientId) {
+        List<MutualFundBrokerAccount> ownedAccounts;
+        try {
+            ownedAccounts = brokers.findbyOwnerUserId(loggedInUser);
+        } catch (RuntimeException failure) {
+            throw CoinBatchFailure.sanitized("ACCOUNT_LOOKUP", failure);
+        }
+        List<MutualFundBrokerAccount> matches = ownedAccounts.stream()
+                .filter(candidate -> Objects.equals(candidate.getAccountId(), clientId)).toList();
+        if (matches.isEmpty()) throw new IllegalArgumentException("ACCOUNT_NOT_FOUND");
+        if (matches.size() > 1) throw new IllegalArgumentException("AMBIGUOUS_ACCOUNT");
+        MutualFundBrokerAccount account = matches.getFirst();
+        if (account.getId() == null) throw new IllegalArgumentException("INCOMPLETE_ACCOUNT_IDENTITY");
+        return account;
+    }
+
+    private MutualFund resolveFund(CoinRecord item, MutualFundBrokerAccount account) {
+        List<MutualFund> candidates;
+        try {
+            candidates = funds.findByBrokerAccountIdAndIsin(account.getId(), item.getIsin());
+        } catch (RuntimeException failure) {
+            throw CoinBatchFailure.sanitized("FUND_LOOKUP", failure);
+        }
+        List<MutualFund> matches = candidates.stream()
+                .filter(candidate -> Objects.equals(candidate.getFolioNumber(), item.getFolioNumber())).toList();
+        if (matches.size() > 1) throw new IllegalArgumentException("AMBIGUOUS_FUND");
+        if (matches.size() == 1) return matches.getFirst();
+        // An incomplete legacy folio could represent this row; never guess or create its duplicate.
+        if (candidates.stream().anyMatch(candidate -> !usableIdentifier(candidate.getFolioNumber()))) {
+            throw new IllegalArgumentException("INCOMPLETE_FUND_IDENTITY");
+        }
+        return createFund(item, account);
+    }
+
+    private void validateResolvedFund(MutualFund fund, CoinRecord item, MutualFundBrokerAccount account) {
+        if (fund == null || fund.getMutualFundId() == null) {
+            throw new IllegalArgumentException("UNPERSISTED_FUND");
+        }
+        if (!Objects.equals(fund.getBrokerAccountId(), account.getId())
+                || !Objects.equals(fund.getIsin(), item.getIsin())
+                || !Objects.equals(fund.getFolioNumber(), item.getFolioNumber())) {
+            throw new IllegalArgumentException("FUND_IDENTITY_MISMATCH");
+        }
+        if (fund.getPlan() != null && !fund.getPlan().isBlank()
+                && item.getPlan() != null && !item.getPlan().isBlank()
+                && !fund.getPlan().equals(item.getPlan())) {
+            throw new IllegalArgumentException("FUND_PLAN_CONFLICT");
+        }
+    }
+
+    private static boolean usableIdentifier(String value) {
+        return value != null && !value.isBlank() && !"N/A".equals(value) && value.equals(value.strip());
     }
 
     private MutualFund createFund(CoinRecord item, MutualFundBrokerAccount account) {

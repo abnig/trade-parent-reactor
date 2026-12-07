@@ -918,3 +918,58 @@ checks and `git diff --check` passed. A clean build must remove stale deleted
 profile resources from targets. Prior 392-test and MCP startup results predate
 this refactor. [Verification scope](VERIFICATION.md#shared-database-properties-refactor--7-december-2026).
 No application database access, migration, live provider calls, commit or push.
+
+## 2026-12-07 — Planned Coin account and folio identity fix
+
+Inspected initially clean `main` at
+`f7b2be91be3d2d3ace426b5e075359f6380c6e4a`. The user requested a Markdown plan
+before implementing the wrong-folio P1 fix.
+
+**C:** `CoinRecordProcessor.process` still selects the first matching owned
+client account and calls owner-wide `findByIsin`; `OwnedFundRepository` still
+returns one ISIN match without account/folio constraints. V12 allows the same
+owner/client ID under different broker names. See the
+[plan and concrete source links](../COIN_FUND_IDENTITY_FIX_PLAN.md).
+
+**Proposed, not approved:** Add an owner/account/ISIN candidate lookup, match folio
+explicitly and reject ambiguity. Preserve creation from authoritative CSV facts
+for genuinely missing complete identities and whole-file rollback. Plan consistency
+and incomplete/placeholder identifier rules require approval. Cross-process fund
+uniqueness, transaction deduplication and historical data repair remain separate.
+
+**Verification:** Source/tests inspected; documentation links and diff whitespace
+checked. No implementation, configuration or schema changes; no build, compilation,
+test execution, database access or service startup. The issue remains open and
+the plan lists regression cases and future user-run verification commands.
+
+## 2026-12-07 — Implemented Coin identity fix and isolated the branch
+
+Baseline `f7b2be91be3d2d3ace426b5e075359f6380c6e4a` with the preceding plan and
+handoff changes preserved. The user approved implementation with all needed tests,
+then requested that all changes move to a new branch. Work is now on
+`fix/coin-folio-identity`; `main` remains at the baseline. No commit or push.
+
+**C:** The approved [identity plan](../COIN_FUND_IDENTITY_FIX_PLAN.md) is implemented
+in `CoinRecordProcessor` and both JDBC fund repositories. Account/ISIN candidate
+lookup preserves ownership and all folios; matching requires one account and one
+exact folio, rejects ambiguous/incomplete identities and conflicting plans, and
+preserves immediate creation of genuinely missing funds within whole-file rollback.
+The old `findByIsin` remains compatible for other callers. No schema/API/UI change.
+
+**T:** The two PostgreSQL regression tests failed against the old processor with
+wrong-folio persistence and a valid second-account HTTP 500, then passed after
+the fix. All 127 focused tests passed. Full clean Maven verification passed all
+nine projects / 450 tests with no failures/errors/skips. Processor coverage is
+70/70 lines and 50/50 branches. The first full run exposed an incomplete benchmark
+test fixture; supplying its CSV folio/plan restored the unchanged benchmark checks.
+See [commands, logs and limits](VERIFICATION.md#coin-account-and-folio-identity-fix--7-december-2026).
+
+**R:** The configured Java 25 home was no longer installed. Tests ran on installed
+JDK 27, preserving the POM's Java 25 source/target. At the user's request, updated
+only Java home/PATH exports in `~/.zshrc`, with a backup; a fresh interactive login
+shell confirmed Java/Maven use JDK 27. Existing terminals must reload their profile.
+
+Transaction deduplication remains P1. Cross-process fund creation uniqueness,
+legacy reconciliation and historical wrong-link repair remain separate work.
+No live financial database/provider access, migration, deployment or existing
+service restart. Documentation checks passed; frontend checks were not rerun.
