@@ -1,6 +1,7 @@
 package com.trading.service;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Set;
 import com.trading.dto.RegisterRequest;
 import com.trading.repository.UserRegistrationRepository;
@@ -27,7 +28,7 @@ public class RegistrationService {
 		if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
 			throw new InvalidRegistrationException("Password must not exceed 72 UTF-8 bytes.");
 		}
-		var answers = request.recoveryAnswers() == null ? null : recovery.hashAnswers(request.recoveryAnswers());
+		Map<Integer, String> answers = request.recoveryAnswers() == null ? null : recovery.hashAnswers(request.recoveryAnswers());
 		long id = repository.register(request.username(), request.email(), encoder.encode(request.password()),
 				request.firstName(), request.lastName(), request.phoneNumber(), request.avatarUrl());
 		if (answers != null && !recoveryRepository.enroll(id, 0, answers))
@@ -39,6 +40,8 @@ public class RegistrationService {
 	}
 
 	public static class InvalidRegistrationException extends RuntimeException {
+		private static final long serialVersionUID = -2526556898668451488L;
+
 		public InvalidRegistrationException(String message) {
 			super(message);
 		}

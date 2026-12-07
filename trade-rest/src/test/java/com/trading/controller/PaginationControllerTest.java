@@ -40,6 +40,14 @@ import com.trading.validation.MutualFundReferenceValidator;
 })
 @Import(GlobalExceptionHandler.class)
 class PaginationControllerTest {
+    @MockitoBean
+    private com.trading.repository.market.MutualFundCandleService candles;
+
+    @org.junit.jupiter.api.BeforeEach
+    void configureOptionalCandles() {
+        org.mockito.Mockito.lenient().when(candles.resolveCandleIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.trading.model.result.BenchmarkCandleIds.EMPTY);
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -54,7 +62,7 @@ class PaginationControllerTest {
     @Test
     void paginatesBrokerAccounts() throws Exception {
         PageRequest request = new PageRequest(1, 2);
-        var account = new MutualFundBrokerAccount();
+        MutualFundBrokerAccount account = new MutualFundBrokerAccount();
         account.setId(7L);
         account.setBrokerName("Broker");
         when(brokerAccountRepository.findAll(request)).thenReturn(List.of(account));

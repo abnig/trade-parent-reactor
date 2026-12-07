@@ -35,7 +35,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiError> handleUploadLimit(Exception exception, HttpServletRequest request) {
-        return error(HttpStatus.PAYLOAD_TOO_LARGE, "Upload too large", "The upload exceeds the configured size limit.", request, Map.of(), exception);
+        return error(HttpStatus.CONTENT_TOO_LARGE, "Upload too large", "The upload exceeds the configured size limit.", request, Map.of(), exception);
     }
 
     @ExceptionHandler(org.springframework.web.multipart.support.MissingServletRequestPartException.class)
@@ -46,7 +46,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiError> handleUploadMediaType(Exception exception, HttpServletRequest request) {
         String message = request.getRequestURI().equals("/api/mutual-fund-txns/zerodha-upload")
-                ? "Use multipart form data with an application/json options part." : "Request content type is not supported.";
+                ? "Use multipart form data with a file part." : "Request content type is not supported.";
         return error(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type", message, request, Map.of(), exception);
     }
 

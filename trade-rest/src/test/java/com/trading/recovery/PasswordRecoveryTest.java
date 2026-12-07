@@ -16,7 +16,9 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -25,6 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+    "upstox.access-token=",
     "spring.datasource.url=jdbc:h2:mem:recovery;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
     "spring.datasource.driver-class-name=org.h2.Driver",
@@ -55,6 +58,10 @@ class PasswordRecoveryTest {
             sql = adaptMigration(sql);
             for (String statement : sql.split(";")) if (!statement.isBlank()) jdbc.execute(statement);
         }
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.update("INSERT INTO users(username,email,password) VALUES('alice','alice@example.com',?)", encoder.encode(PASSWORD));
         jdbc.update("INSERT INTO user_roles SELECT id,1 FROM users");
         assertTrue(repository.enroll(1, 0, service.hashAnswers(ANSWERS)));
@@ -64,12 +71,12 @@ class PasswordRecoveryTest {
     void resetSchema() { jdbc.execute("DROP ALL OBJECTS"); }
     String adaptMigration(String sql) { return sql.replace(" ON CONFLICT (name) DO NOTHING", ""); }
     MockHttpServletRequestBuilder csrf(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
-        var result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
-        var token = json.readTree(result.getResponse().getContentAsString());
+        MvcResult result = mvc.perform(get("/api/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
+        JsonNode token = json.readTree(result.getResponse().getContentAsString());
         return request.session(session).header(token.get("headerName").asString(), token.get("token").asString());
     }
     MockHttpSession login(String password) throws Exception {
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         mvc.perform(csrf(post("/api/auth/login").param("username", "alice").param("password", password), session))
                 .andExpect(status().isNoContent());
         return session;
@@ -79,19 +86,19 @@ class PasswordRecoveryTest {
                 .map(q -> ANSWERS.get(q.id() - 1)).toList());
     }
     String issue() {
-        var challenge = service.start("alice", "source");
+        PasswordRecoveryService.ChallengeResponse challenge = service.start("alice", "source");
         service.verify(correct(challenge), "source");
         assertNotNull(emailedToken.get());
         return emailedToken.get();
     }
     @Test void usernameReminderUsesStoredEmailAndDoesNotDiscloseAccountExistence() throws Exception {
-        var session = new MockHttpSession();
-        var known = mvc.perform(csrf(post("/api/auth/forgot-username").contentType("application/json")
+        MockHttpSession session = new MockHttpSession();
+        String known = mvc.perform(csrf(post("/api/auth/forgot-username").contentType("application/json")
                 .content("{\"email\":\"ALICE@example.com\"}"), session))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
         verify(mail).sendUsername("alice@example.com", "alice");
         clearInvocations(mail);
-        var unknown = mvc.perform(csrf(post("/api/auth/forgot-username").contentType("application/json")
+        String unknown = mvc.perform(csrf(post("/api/auth/forgot-username").contentType("application/json")
                 .content("{\"email\":\"unknown@example.com\"}"), session))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
         assertEquals(known, unknown);
@@ -103,7 +110,7 @@ class PasswordRecoveryTest {
     @Test void usernameReminderValidatesEmailRequiresCsrfAndLimitsRequests() throws Exception {
         mvc.perform(post("/api/auth/forgot-username").contentType("application/json")
                 .content("{\"email\":\"alice@example.com\"}")).andExpect(status().isUnauthorized());
-        var session = new MockHttpSession();
+        MockHttpSession session = new MockHttpSession();
         mvc.perform(csrf(post("/api/auth/forgot-username").contentType("application/json")
                 .content("{\"email\":\"invalid\"}"), session)).andExpect(status().isBadRequest());
         for (int i = 0; i < 5; i++) service.remindUsername("unknown@example.com", "source");
@@ -115,11 +122,11 @@ class PasswordRecoveryTest {
         assertDoesNotThrow(() -> service.remindUsername("alice@example.com", "source"));
     }
     @Test void fullHttpFlowSendsOnlyToStoredEmailConsumesTokenAndRevokesSession() throws Exception {
-        var loggedIn = login(PASSWORD);
-        var anonymous = new MockHttpSession();
-        var result = mvc.perform(csrf(post("/api/auth/password-reset/challenges").contentType("application/json")
+        MockHttpSession loggedIn = login(PASSWORD);
+        MockHttpSession anonymous = new MockHttpSession();
+        MvcResult result = mvc.perform(csrf(post("/api/auth/password-reset/challenges").contentType("application/json")
                 .content("{\"username\":\"alice\"}"), anonymous)).andExpect(status().isOk()).andReturn();
-        var challenge = json.readValue(result.getResponse().getContentAsString(), PasswordRecoveryService.ChallengeResponse.class);
+        PasswordRecoveryService.ChallengeResponse challenge = json.readValue(result.getResponse().getContentAsString(), PasswordRecoveryService.ChallengeResponse.class);
         assertEquals(2, challenge.questions().size());
         assertNotEquals(challenge.questions().get(0).id(), challenge.questions().get(1).id());
         assertFalse(result.getResponse().getContentAsString().contains("alice@example.com"));
@@ -136,16 +143,16 @@ class PasswordRecoveryTest {
         mvc.perform(get("/api/auth/me").session(loggedIn)).andExpect(status().isUnauthorized());
         assertTrue(loggedIn.isInvalid());
         login(NEW_PASSWORD);
-        var guest = new MockHttpSession();
+        MockHttpSession guest = new MockHttpSession();
         mvc.perform(csrf(post("/api/auth/login").param("username", "alice").param("password", PASSWORD), guest))
                 .andExpect(status().isUnauthorized());
         assertThrows(RecoveryException.class, () -> service.complete(new RecoveryRequests.Complete(token, NEW_PASSWORD), "source"));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM recovery_challenge", Integer.class));
     }
     @Test void bothAnswersAndExactlyIssuedQuestionsAreRequired() {
-        var challenge = service.start("alice", "source");
-        var good = correct(challenge);
-        var wrong = new ArrayList<>(good.answers());
+        PasswordRecoveryService.ChallengeResponse challenge = service.start("alice", "source");
+        RecoveryRequests.Verify good = correct(challenge);
+        ArrayList<RecoveryRequests.Answer> wrong = new ArrayList<>(good.answers());
         wrong.set(0, new RecoveryRequests.Answer(wrong.getFirst().questionId(), "wrong"));
         service.verify(new RecoveryRequests.Verify(challenge.challengeId(), wrong), "source");
         assertNull(emailedToken.get());
@@ -158,20 +165,20 @@ class PasswordRecoveryTest {
         verify(mail, times(1)).send(anyString(), anyString());
     }
     @Test void normalizationAndHashesProtectAnswers() {
-        var stored = repository.answers(1);
+        Map<Integer, String> stored = repository.answers(1);
         assertEquals(3, stored.size());
-        for (var answer : ANSWERS) {
+        for (RecoveryRequests.Answer answer : ANSWERS) {
             assertNotEquals(answer.answer(), stored.get(answer.questionId()));
             assertTrue(encoder.matches(PasswordRecoveryService.normalizedDigest("  " + answer.answer().toUpperCase(Locale.ROOT) + "  "), stored.get(answer.questionId())));
         }
         assertThrows(RecoveryException.class, () -> service.hashAnswers(List.of(ANSWERS.getFirst(), ANSWERS.getFirst(), ANSWERS.getLast())));
     }
     @Test void expiredChallengeAndFiveWrongAttemptsPreventMail() {
-        var expired = service.start("alice", "source");
+        PasswordRecoveryService.ChallengeResponse expired = service.start("alice", "source");
         jdbc.update("UPDATE recovery_challenge SET expires_at = ?", java.sql.Timestamp.from(Instant.now().minusSeconds(1)));
         service.verify(correct(expired), "source");
-        var challenge = service.start("alice", "source");
-        var wrong = new RecoveryRequests.Verify(challenge.challengeId(), challenge.questions().stream()
+        PasswordRecoveryService.ChallengeResponse challenge = service.start("alice", "source");
+        RecoveryRequests.Verify wrong = new RecoveryRequests.Verify(challenge.challengeId(), challenge.questions().stream()
                 .map(q -> new RecoveryRequests.Answer(q.id(), "wrong")).toList());
         for (int i = 0; i < 5; i++) service.verify(wrong, "source");
         service.verify(correct(challenge), "source");
@@ -179,7 +186,7 @@ class PasswordRecoveryTest {
     }
     @Test void challengesCannotResetAccountAttemptBudgetAndSourceIsLimited() {
         for (int i = 0; i < 5; i++) service.start("alice", "source-" + i);
-        var failure = assertThrows(RecoveryException.class, () -> service.start("alice", "other-source"));
+        RecoveryException failure = assertThrows(RecoveryException.class, () -> service.start("alice", "other-source"));
         assertEquals(429, failure.status().value());
         for (int i = 0; i < 30; i++) service.start("unknown" + i, "same-source");
         assertEquals(429, assertThrows(RecoveryException.class, () -> service.start("another", "same-source")).status().value());
@@ -187,7 +194,7 @@ class PasswordRecoveryTest {
     @Test void unknownUnenrolledAndDisabledAccountsNeverReceiveMail() {
         for (String username : List.of("missing", "alice")) {
             if (username.equals("alice")) jdbc.update("UPDATE users SET enabled = FALSE WHERE id=1");
-            var challenge = service.start(username, "source");
+            PasswordRecoveryService.ChallengeResponse challenge = service.start(username, "source");
             assertEquals(2, challenge.questions().size());
             service.verify(correct(challenge), "source");
         }
@@ -205,8 +212,8 @@ class PasswordRecoveryTest {
     }
     @Test void deliveryFailureRevokesTokenAndSuppressesProviderDetails() {
         doThrow(new IllegalStateException("private SMTP content")).when(mail).send(anyString(), anyString());
-        var challenge = service.start("alice", "source");
-        var failure = assertThrows(RecoveryException.class, () -> service.verify(correct(challenge), "source"));
+        PasswordRecoveryService.ChallengeResponse challenge = service.start("alice", "source");
+        RecoveryException failure = assertThrows(RecoveryException.class, () -> service.verify(correct(challenge), "source"));
         assertEquals(503, failure.status().value());
         assertFalse(failure.getMessage().contains("SMTP"));
         assertNull(failure.getCause());
@@ -230,14 +237,14 @@ class PasswordRecoveryTest {
     @Test void concurrentTokenUseSucceedsExactlyOnce() throws Exception {
         String token = issue();
         String passwordHash = encoder.encode(NEW_PASSWORD);
-        var ready = new CountDownLatch(2);
-        var start = new CountDownLatch(1);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
         Callable<Boolean> task = () -> {
             ready.countDown(); start.await();
             return repository.complete(PasswordRecoveryService.digest(token), passwordHash, Instant.now());
         };
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var one = executor.submit(task); var two = executor.submit(task);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> one = executor.submit(task); Future<Boolean> two = executor.submit(task);
             assertTrue(ready.await(5, TimeUnit.SECONDS)); start.countDown();
             assertNotEquals(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS));
         }
@@ -247,16 +254,16 @@ class PasswordRecoveryTest {
         mvc.perform(get("/api/auth/recovery/questions")).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));
         mvc.perform(post("/api/auth/password-reset/challenges").contentType("application/json").content("{\"username\":\"alice\"}"))
                 .andExpect(status().isUnauthorized());
-        var guest = new MockHttpSession();
+        MockHttpSession guest = new MockHttpSession();
         mvc.perform(csrf(put("/api/auth/recovery/answers").contentType("application/json")
                 .content(json.writeValueAsString(new RecoveryRequests.Enrollment(PASSWORD, ANSWERS))), guest)).andExpect(status().isUnauthorized());
-        var session = login(PASSWORD);
+        MockHttpSession session = login(PASSWORD);
         mvc.perform(csrf(put("/api/auth/recovery/answers").contentType("application/json")
                 .content(json.writeValueAsString(new RecoveryRequests.Enrollment(PASSWORD, ANSWERS))), session)).andExpect(status().isNoContent());
     }
     @Test void registrationAcceptsOptionalAnswersAndRejectsDuplicatesAtomically() throws Exception {
-        var guest = new MockHttpSession();
-        var body = new HashMap<String, Object>();
+        MockHttpSession guest = new MockHttpSession();
+        HashMap<String, Object> body = new HashMap<String, Object>();
         body.put("username", "newuser"); body.put("email", "new@example.com"); body.put("password", PASSWORD);
         body.put("recoveryAnswers", List.of(ANSWERS.getFirst(), ANSWERS.getFirst(), ANSWERS.getLast()));
         mvc.perform(csrf(post("/api/auth/register").contentType("application/json").content(json.writeValueAsString(body)), guest))

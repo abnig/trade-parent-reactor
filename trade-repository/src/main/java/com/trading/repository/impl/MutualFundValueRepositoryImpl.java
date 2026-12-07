@@ -27,8 +27,8 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
                 INSERT INTO mutual_fund_value
                     (mutual_fund_id,
                      total_value,
-                     value_as_of_date)
-                VALUES (?, ?, ?)
+                     value_as_of_date, sensex_candle_id, nifty50_candle_id)
+                VALUES (?, ?, ?, ?, ?)
                 RETURNING val_id
                 """;
 
@@ -37,7 +37,7 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
                 Long.class,
                 value.getMutualFundId(),
                 value.getTotalValue(),
-                value.getValueAsOfDate()
+                value.getValueAsOfDate(), value.getSensexCandleId(), value.getNifty50CandleId()
         );
 
         value.setValId(generatedId);
@@ -53,7 +53,7 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
                 SELECT val_id,
                        mutual_fund_id,
                        total_value,
-                       value_as_of_date
+                       value_as_of_date, sensex_candle_id, nifty50_candle_id
                 FROM mutual_fund_value
                 ORDER BY val_id
                 LIMIT ? OFFSET ?
@@ -75,7 +75,7 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
                 SELECT val_id,
                        mutual_fund_id,
                        total_value,
-                       value_as_of_date
+                       value_as_of_date, sensex_candle_id, nifty50_candle_id
                 FROM mutual_fund_value
                 WHERE val_id = ?
                 """;
@@ -95,7 +95,7 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
                 SELECT val_id,
                        mutual_fund_id,
                        total_value,
-                       value_as_of_date
+                       value_as_of_date, sensex_candle_id, nifty50_candle_id
                 FROM mutual_fund_value
                 WHERE mutual_fund_id = ?
                 ORDER BY value_as_of_date DESC, val_id
@@ -156,6 +156,8 @@ public class MutualFundValueRepositoryImpl implements MutualFundValueRepository 
             throws java.sql.SQLException {
 
         MutualFundValue value = new MutualFundValue();
+        value.setSensexCandleId(rs.getObject("sensex_candle_id", Long.class));
+        value.setNifty50CandleId(rs.getObject("nifty50_candle_id", Long.class));
 
         value.setValId(
                 rs.getLong("val_id")

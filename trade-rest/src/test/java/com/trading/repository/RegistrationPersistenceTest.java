@@ -26,15 +26,15 @@ class RegistrationPersistenceTest {
     }
 
     @Test void persistsProfileAndRoleAndRollsBackOnFailure() {
-        try (var context = new AnnotationConfigApplicationContext(Config.class)) {
-            var jdbc = context.getBean(JdbcTemplate.class);
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext(Config.class)) {
+            JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
             jdbc.execute("DROP ALL OBJECTS");
             jdbc.execute("CREATE TABLE roles (id SERIAL PRIMARY KEY, name VARCHAR(50) UNIQUE NOT NULL)");
             jdbc.execute("CREATE TABLE users (id BIGSERIAL PRIMARY KEY, username VARCHAR(50) UNIQUE, email VARCHAR(100) UNIQUE, password VARCHAR(100))");
             jdbc.execute("CREATE TABLE user_details (user_id BIGINT PRIMARY KEY REFERENCES users(id), first_name VARCHAR(50), last_name VARCHAR(50), phone_number VARCHAR(20), avatar_url VARCHAR(255))");
             jdbc.execute("CREATE TABLE user_roles (user_id BIGINT REFERENCES users(id), role_id INT REFERENCES roles(id), PRIMARY KEY(user_id, role_id))");
             jdbc.update("INSERT INTO roles(name) VALUES ('ROLE_USER')");
-            var repository = context.getBean(UserRegistrationRepository.class);
+            UserRegistrationRepository repository = context.getBean(UserRegistrationRepository.class);
             long id = repository.register("alice", "alice@example.com", "hashed", "Alice", null, null, null);
             assertEquals("Alice", jdbc.queryForObject("SELECT first_name FROM user_details WHERE user_id = ?", String.class, id));
             assertEquals("ROLE_USER", jdbc.queryForObject("SELECT r.name FROM roles r JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=?", String.class, id));

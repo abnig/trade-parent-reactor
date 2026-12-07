@@ -133,10 +133,9 @@ export default function MutualFundTransactions() {
     event.target.value = ''
   }
 
-  const imported = (result) => {
-    const counts = result.importResult
+  const imported = (file) => {
     setUploadFile(null)
-    setUploadMessage(`${result.originalFilename}: ${counts.records} records processed, ${counts.inserted} orders added, ${counts.updated} updated, ${counts.unchanged} unchanged, ${counts.posted} transactions posted.`)
+    setUploadMessage(`${file.name}: import completed.`)
   }
 
   return <section>

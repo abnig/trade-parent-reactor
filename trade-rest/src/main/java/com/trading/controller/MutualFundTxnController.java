@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,9 +23,11 @@ import com.trading.dto.MutualFundTxnDto;
 import com.trading.dto.PagedResponse;
 import com.trading.model.MutualFundTxn;
 import com.trading.model.result.FundInvestmentSummary;
+import com.trading.model.result.BenchmarkCandleIds;
 import com.trading.model.result.TransactionSummary;
 import com.trading.repository.MutualFundTxnRepository;
 import com.trading.repository.PageRequest;
+import com.trading.repository.market.MutualFundCandleService;
 import com.trading.security.AccountPrincipal;
 import com.trading.upload.ZerodhaTransactionUploadService;
 import com.trading.validation.MutualFundReferenceValidator;
@@ -40,12 +43,14 @@ public class MutualFundTxnController {
 
     private final MutualFundTxnRepository repository;
     private final MutualFundReferenceValidator referenceValidator;
+    private final MutualFundCandleService candles;
     private final ZerodhaTransactionUploadService uploadService;
 
     public MutualFundTxnController(MutualFundTxnRepository repository,
                                    MutualFundReferenceValidator referenceValidator,
-                                   ZerodhaTransactionUploadService uploadService) {
+                                   ZerodhaTransactionUploadService uploadService, MutualFundCandleService candles) {
         this.repository = repository;
+        this.candles = candles;
         this.referenceValidator = referenceValidator;
         this.uploadService = uploadService;
     }
@@ -100,6 +105,10 @@ public class MutualFundTxnController {
 
         referenceValidator.requireMutualFund(txn.getMutualFundId());
 
+        BenchmarkCandleIds candleIds = candles.resolveCandleIds(txn.getTxnDate().toLocalDate());
+        txn.setSensexCandleId(candleIds.getSensexCandleId());
+        txn.setNifty50CandleId(candleIds.getNifty50CandleId());
+
         MutualFundTxn savedTxn = repository.save(txn);
 
         return ResponseEntity
@@ -110,12 +119,12 @@ public class MutualFundTxnController {
     @PostMapping(value = "/zerodha-upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Void> uploadZerodhaTransactions(
             @RequestPart("file") MultipartFile file) {
-        // TODO: Implement the logic to execute the coin-transaction-upload-job
-    	return null;
+        uploadService.upload(file, currentUser().getId());
+        return ResponseEntity.noContent().build();
     }
 
     private static AccountPrincipal currentUser() {
-        var authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof AccountPrincipal principal)) {
             throw new org.springframework.security.authentication.AuthenticationCredentialsNotFoundException("Login required");

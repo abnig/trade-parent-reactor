@@ -28,7 +28,9 @@ flowchart LR
 Arrows from Java modules indicate library consumption. `trade-batch-parent` is a
 POM-only child of the root, aggregating core and CLI. REST consumes the ordinary
 core JAR; Boot Batch startup and executable packaging belong to CLI. The old
-classifiers are removed. REST's core dependency does not yet implement uploads.
+classifiers are removed. REST explicitly invokes an isolated Coin job through core;
+field mapping and atomic owner-scoped transaction persistence are implemented.
+Validation, matching/posting/replay rules and the UI contract remain incomplete.
 
 ## Application boundaries
 
@@ -37,7 +39,7 @@ classifiers are removed. REST's core dependency does not yet implement uploads.
 | Portfolio REST | Controllers → request-scoped primary owned repositories → bound JDBC SQL |
 | Authentication/profile/recovery | Spring Security plus dedicated services and JDBC repositories; BCrypt passwords, session/CSRF, credential-version checks |
 | Legacy CSV | `com.trading.kite` runners → Spring Batch readers/processors/writers → JPA trade/ledger repositories |
-| Coin | `com.trading.coin.batch` record pipeline scaffolding; no complete job, field mapping or database writer |
+| Coin | Multipart staging → isolated synchronous `coin-transaction-upload-job` with field mapping and atomic owner-scoped transaction persistence; validation/replay/UI work remains |
 | MCP | Separate WebFlux/Spring AI process → raw trade/ledger repositories; no REST owner context |
 | UI | React component state and manual navigation; shared `api.js`; custom SVG analytics charts |
 
@@ -73,13 +75,23 @@ the intended schema, not the observed state of a deployed database. The retained
 |---|---|
 | REST | `com.trading.TradeRestApplication`; dev 6666, prod 8888 |
 | Batch CLI JAR | `com.trading.kite.TradeBatchApplication`; selects trade/ledger with `batch.job`, uses JDBC metadata and waits for completion |
-| MCP | Source class `com.trading.TradeMcpServerApplication`; POM incorrectly points to `com.trading.mcp.server.TradeMcpServerApplication` |
+| MCP | `com.trading.TradeMcpServerApplication`; matching executable main class, loopback 8081 |
 | UI | Vite 7777 in development; production Node static/proxy server 9999 |
+
+REST, MCP and batch CLI import `classpath:db/application.properties` from their
+existing `trade-repository` dependency. Profile variants in that same directory
+own dev/prod URLs; credentials are external. Each executable keeps only its
+runtime-specific settings locally. Spring Boot configures the datasource and
+JDBC templates, including MCP after the 7 December refactor; no new module or
+dependency edge is introduced. See [configuration details](docs/project-understanding/COMPONENTS.md#shared-database-configuration--7-december-2026).
 
 REST excludes `com.trading.kite` and Coin batch/service/launcher classes from its
 component scan. REST resolves the same core library in Maven and IDE launches,
 without a dependency on CLI. `RestWorkspaceStartupTest` checks the absence of
 CLI/Boot Batch classes and exclusion of job infrastructure from REST startup.
+`CoinUploadConfiguration` supplies the explicit launcher; its per-request context
+uses the host datasource and owner-bound repositories without registering Batch
+infrastructure in the REST root context.
 
 Browser requests use same-origin cookies and fresh CSRF tokens for mutations.
 SMTP is used for recovery/reminders. Production topology and startup behavior are

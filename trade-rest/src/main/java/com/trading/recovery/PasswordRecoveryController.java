@@ -49,7 +49,7 @@ public class PasswordRecoveryController {
     }
     @ExceptionHandler(RecoveryException.class)
     public ResponseEntity<ApiError> failure(RecoveryException exception, HttpServletRequest request) {
-        var response = ResponseEntity.status(exception.status());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.status());
         if (exception.status().value() == 429) response.header("Retry-After", "900");
         return response.body(new ApiError(exception.status().value(), exception.status().getReasonPhrase(),
                 exception.getMessage(), request.getRequestURI(), Map.of()));

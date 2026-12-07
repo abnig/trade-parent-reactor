@@ -80,8 +80,15 @@ There is no general optimistic locking or duplicate-submission key.
 
 Broker → fund → transaction/value records drive the portfolio. Status is descriptive
 and never excludes a transaction from calculations. There is no current order API,
-order repository or automatic lifecycle flow. Coin upload is a TODO; use the
-[Coin status guide](../COIN_BATCH_RUNBOOK.md), not the historical staging/import flow.
+order repository or automatic lifecycle flow. As of 30 November, Coin upload stages
+the file and launches the synchronous Coin job with the session owner. Field mapping
+and whole-file transaction handling are implemented. Missing funds are rejected;
+class-based writer routing saves transactions through the owner-scoped JDBC
+repository. Completed owner/filename job instances cannot run again. Confirmed
+rolled-back files use fresh staging and restart the same instance from record one;
+the staged path is non-identifying. Transaction identity/posting/lifecycle rules
+remain unfinished. See the
+[Coin status guide](../COIN_BATCH_RUNBOOK.md).
 
 ## Financial computations and provenance
 
@@ -96,6 +103,7 @@ Only `mutual_fund_txn` completed rows and `mutual_fund_value` snapshots contribu
 | Portfolio totals | Net investment sums; knownValueTotal sums available snapshots; totalValue/gain/return null unless all funds valued. Empty portfolio counts0 and zero sums, unavailable percentages/date where no comparison date. Broker grouping by ID excludes accounts with no funds. Gain=value−net. Percentage100×numerator/positive denominator, HALF_UP scale6. Allocation requires every value present/nonnegative and positive total. Contribution=BUY/totalBUY only if all fund BUY totals nonnegative and totalpositive. asOfDate explicit toDate else latest included txn/snapshot. |
 | `investmentHistory` JS | Validate selected-fund transaction date/amount/direction; cumulative BUY amount−ABS(SELL amount). Includes before-from history, excludes after-to. Value dates/boundaries carry cumulative balance. Invalid selected-fund history throws; unrelated fund invalid records ignored. [investmentHistory.js](../../trade-ui/src/components/investmentHistory.js) |
 | `analyticsSummary` / `valueHistory` JS | Discard invalid/missing snapshot values/dates, sort calendar day/id; latest valid inside range. Cumulative investment and reliable units through end; BUY/SELL/count only in selected range; opening net before start. Gain/latest-minus-net and return only positive net. Later transaction warning signals dates differ. [analyticsMetrics.js](../../trade-ui/src/components/analyticsMetrics.js) |
+| Benchmark value chart JS | After fund/date filtering, select SENSEX or NIFTY50 and Open/High/Low/Close. First row with positive fund and selected benchmark values supplies both bases; plotted value = value/base×100. Both indexed series begin there; later zero fund value remains zero. Missing/invalid/nonpositive benchmark prices are null and break paths. No shared positive pair → indexed comparison unavailable. Actual mode shows fund and net investment on left rupee axis and benchmark on right point axis. This is relative total-value change, not cash-flow-adjusted returns. [benchmarkHistory.js](../../trade-ui/src/components/benchmarkHistory.js), [ValueHistoryChart.jsx](../../trade-ui/src/components/ValueHistoryChart.jsx) |
 | Holdings / moving cost JS | For each calendar day pool buys before sells: U+=buy units,C+=buy amount; average=C/U; sale reduces U by units and C by soldUnits×average, not by proceeds. Positive finite units required for every record; historical oversell makes subsequent balances unknown. Tolerance1e−9 treats near-zero as exit; zero units with no cost gives average null. Later valid purchase after a valid full exit starts new pool; invalid-history balance does not recover automatically. Negative purchase cost makes average unavailable. [holdingsBalances.js](../../trade-ui/src/components/holdingsBalances.js), [analyticsActivity.js](../../trade-ui/src/components/analyticsActivity.js) |
 | Cash flow buckets JS | Calendar month or quarter with zero-flow gaps inside known/requested extent; partial boundary buckets clipped. BUY positive, SELL shown negative ABS, net bought−sold. No known dates/bounds → empty, not invented timeline. [analyticsActivity.js](../../trade-ui/src/components/analyticsActivity.js) |
 | Activity table JS | Selected fund/date range, calendar day DESC/id DESC, pages loaded array20. Recorded averagePrice shown as given; not recomputed average cost. [analyticsActivity.js](../../trade-ui/src/components/analyticsActivity.js), [AnalyticsDetails.jsx](../../trade-ui/src/components/AnalyticsDetails.jsx) |
@@ -105,6 +113,14 @@ Only `mutual_fund_txn` completed rows and `mutual_fund_value` snapshots contribu
 | Monthly returns/volatility JS | Exact previous calendar month-end/current month-end plus intervening flow-date snapshots; no business-day substitution. Partial months visible but excluded. Sample SD of monthly percentage returns using n−1, >=2 complete consecutive months with no gaps; annualized SD×sqrt12. Missing any complete month invalidates volatility; later supported individual month can still display. |
 
 Synthetic examples covered by test sources (execution dates in [Verification](VERIFICATION.md)): buy10 units for100 then10 for200 →20units/average15; sell5 →15units/average15. Opening100 → snapshot160 afterBUY50 → snapshot136 afterSELL40 produces factors1.1 and1.1, TWR21%, no drawdown. No-flow values100,120,90,108 →max drawdown−25%, current−10%, TWR8%. −100 then+110365days later →XIRR10%; two complete monthly returns+10%/−10% →SD√200=14.14%, annualized√2400=48.99%. [AnalyticsDetails.test.jsx](../../trade-ui/src/components/AnalyticsDetails.test.jsx), [AdvancedReturns.test.jsx](../../trade-ui/src/components/AdvancedReturns.test.jsx), [PortfolioAnalyticsTest.java](../../trade-rest/src/test/java/com/trading/analytics/PortfolioAnalyticsTest.java), [PostgresPortfolioAnalyticsTest.java](../../trade-rest/src/test/java/com/trading/analytics/PostgresPortfolioAnalyticsTest.java)
+
+The indexed benchmark chart also includes cumulative net investment: net
+investment on each date divided by its positive net-investment balance on the
+fund/benchmark baseline date, times 100. It retains pre-range balances and uses
+a step line at transaction/valuation dates. A missing/nonpositive starting amount
+disables only indexed investment; subsequent zero/negative amounts remain valid
+with a positive base. See `benchmarkChart` in
+[benchmarkHistory.js](../../trade-ui/src/components/benchmarkHistory.js).
 
 These implemented estimates are not tax cost basis or a claim of financial standards compliance. Different snapshot dates across funds can make portfolio comparison temporally uneven; UI exposes dates/later-transaction warnings. Complete history paging lacks database snapshot consistency under concurrent changes; no stored derived holdings/returns table exists. See dictionary for decimal/date limits and value-management overview differences.
 
@@ -122,7 +138,9 @@ resource from `@McpResource`. The Java contract below has not been validated thr
 a live MCP handshake. This module has no REST session/owner context or security
 filter chain. CORS permits credentialed wildcard-origin patterns; network binding
 is its configured boundary. JPA/JDBC calls block; no per-query timeout/retry adapter
-is implemented. Hikari is configured max 10/min 5 with 30-second connection/idle limits.
+is implemented. Following the 7 December shared-DB refactor, Boot configures Hikari
+and JDBC templates; pool overrides use `spring.datasource.hikari.*` instead of
+MCP-specific hard-coded limits. This refactor has not yet been built or run.
 
 | Entry point | Inputs/schema at Java boundary | Calls/SQL and returned data | Important semantics |
 |---|---|---|---|
@@ -141,7 +159,10 @@ unweighted avgPrice 15, not weighted 18. This difference is SQL semantics. The
 syntax; that historical probe does not verify the Java mapper or transport.
 Nullable execution timestamps may fail the mapper's unguarded conversion (inference).
 
-The MCP POM names nonexistent `com.trading.mcp.server.TradeMcpServerApplication`;
-source declares `com.trading.TradeMcpServerApplication`. The `veersion` property is
-misspelled. Resource discovery and packaged startup remain unresolved. No Ollama
-call, prompt/RAG workflow or first-party MCP client uses the declared AI dependencies.
+The MCP POM now names `com.trading.TradeMcpServerApplication`, matching the source
+class. On 7 December 2026, the rebuilt executable started with the dev profile
+against disposable PostgreSQL and its HTTP health endpoint returned UP. Startup
+registered four tools and one resource; a client MCP handshake and invocation
+were not exercised. See [verification](VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
+The `veersion` property remains misspelled. No Ollama call, prompt/RAG workflow or
+first-party MCP client uses the declared AI dependencies.

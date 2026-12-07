@@ -43,10 +43,8 @@ public class CoinRecordFileItemReader extends FlatFileItemReader<CoinRecord> imp
 
 	@Override
 	public @Nullable ExitStatus afterStep(StepExecution stepExecution) {
-		logger.info("=== AFTER STEP ===");
-		if (stepExecution.getReadCount() > 0) {
-			logger.info("Successfully processed {} records", stepExecution.getReadCount());
-		}
+		logger.info("Coin step ended with status {}; read {} records",
+				stepExecution.getStatus(), stepExecution.getReadCount());
 		return null;
 	}
 

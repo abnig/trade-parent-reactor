@@ -8,6 +8,14 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 public class MutualFundValue {
+    private Long sensexCandleId;
+    private Long nifty50CandleId;
+
+    public Long getSensexCandleId() { return sensexCandleId; }
+    public void setSensexCandleId(Long sensexCandleId) { this.sensexCandleId = sensexCandleId; }
+    public Long getNifty50CandleId() { return nifty50CandleId; }
+    public void setNifty50CandleId(Long nifty50CandleId) { this.nifty50CandleId = nifty50CandleId; }
+
 
     private Long valId;
 

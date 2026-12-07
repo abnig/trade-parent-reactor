@@ -25,7 +25,9 @@ uses explicit configuration imports instead of a broad component scan.
 selects one pipeline with `batch.job=trade` (default) or `batch.job=ledger`; any other
 value fails startup. The old ledger main class delegates with ledger selection.
 The Coin application scaffold stays in CLI but is neither selected nor packaged as
-an independent executable: it still has no main method or complete job.
+an independent executable: it still has no main method. Coin now defines an upload
+job with field mapping and owner-scoped transaction persistence. Validation,
+matching/posting/replay rules and the UI receipt remain unfinished.
 
 [BatchCommandLineRunner](trade-batch-cli/src/main/java/com/trading/kite/cli/BatchCommandLineRunner.java)
 waits for every submitted execution. An unsuccessful execution fails startup and
@@ -58,8 +60,11 @@ CLI does not install or upgrade the schema. The refactor does not add a restart 
 REST now depends directly on `trade-batch-core`, so Maven and IDEs resolve the same
 ordinary library. Its existing scan exclusions still prevent accidental registration
 of legacy jobs and Coin infrastructure. REST starts without CLI runners, CLI properties,
-or Boot Batch auto-configuration. No new HTTP route or UI screen is introduced here;
-the existing Coin upload route remains unfinished.
+or Boot Batch auto-configuration. As of 30 November, the existing Coin upload route
+calls `CoinTransactionUploadJobService.runFile(Path, long)` explicitly. That service
+creates an isolated Coin context with the host datasource and repositories bound to
+the authenticated owner, runs `coin-transaction-upload-job` synchronously, and closes
+only its own context. No new HTTP route or UI screen is introduced.
 
 A host opting into legacy jobs supplies `JobRepository`, a transaction manager,
 Spring Batch scopes/infrastructure and the existing JPA repositories, then explicitly
@@ -70,8 +75,25 @@ imports its own processor, writer and service. It does not launch anything on cr
 the host uses its repository to read completion status. Directory properties are
 needed only by `runCsvProcessingJob()`. Use JDBC metadata for concurrent executions.
 Legacy records are global, so exposing them through authenticated REST requires a
-separate authorization design. Coin infrastructure must remain isolated from the
-legacy configuration until its unfinished pipeline is completed.
+separate authorization design. Coin infrastructure remains isolated from the legacy
+configuration. Its job uses the V2 JDBC metadata schema, identifying parameters
+`filename` and `LOGGED_IN_USER`, non-identifying `inputFile`, and a step-scoped
+reader/processor. The UUID identity parameter is removed.
+The Coin reader skips one CSV header line (`setLinesToSkip(1)`, 1 December 2026);
+input files must include that header and data mapping starts on line 2.
+After parsing, `CoinRecordProcessor` filters `PROCESSING` rows before master
+lookups; the tasklet counts them as filtered and sends no output to the writer.
+`CoinFileImportTasklet` reads the whole file in one step transaction, flushing
+writer batches of 100 without intermediate commits. `CoinRecordWriter` flattens
+row output lists; Spring `SubclassClassifier` selects delegates for
+`ClassifierCompositeItemWriter` by each element's runtime class. Missing funds
+are rejected; existing fund IDs are linked to transaction outputs.
+The transaction writer uses the owner-bound JDBC repository registered by the
+launcher. Real PostgreSQL tests verify persistence, ownership, late rollback and
+fresh-upload retry. Completed owner/filename instances are rejected. Failed instances
+restart through re-upload with fresh staging; reader position recovery is disabled
+so the whole file is read. Transaction-level duplicate/lifecycle and posting rules
+remain unfinished. See [Coin status](../docs/COIN_BATCH_RUNBOOK.md).
 
 ## Legacy flow and persistence
 

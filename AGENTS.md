@@ -35,6 +35,7 @@ requires it.
 - Target Java 21 unless explicitly instructed otherwise. The current Maven POMs
   configure Java 25; do not change that configuration incidentally.
 - Do not introduce unnecessary frameworks or libraries.
+- Never use Java `var`; declare explicit types in new or changed code.
 
 ## Persistence
 

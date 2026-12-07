@@ -53,15 +53,15 @@ final class OwnedTxnRepository extends OwnedPortfolioJdbc implements MutualFundT
 
     @Override
     public MutualFundTxn save(MutualFundTxn item) {
-        long id = insert("INSERT INTO mutual_fund_txn (mutual_fund_id, amount, txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id) SELECT :mutual_fund_id, :amount, :txn_date, :units, :avg_price, :txn_type, :status, :exchange_order_id, :remarks, :tag, :settlement_id WHERE " + fundOwned(":mutual_fund_id"),
-                parameters().addValue("mutual_fund_id", item.getMutualFundId()).addValue("amount", item.getAmount()).addValue("txn_date", item.getTxnDate()).addValue("units", item.getUnits()).addValue("avg_price", item.getAvgPrice()).addValue("txn_type", item.getTransactionType().name()).addValue("status", item.getStatus()).addValue("exchange_order_id", item.getExchangeOrderId()).addValue("remarks", item.getRemarks()).addValue("tag", item.getTag()).addValue("settlement_id", item.getSettlementId()), "mutual_fund_txn_id");
+        long id = insert("INSERT INTO mutual_fund_txn (mutual_fund_id, amount, txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id) SELECT :mutual_fund_id, :amount, :txn_date, :units, :avg_price, :txn_type, :status, :exchange_order_id, :remarks, :tag, :settlement_id, :sensex_candle_id, :nifty50_candle_id WHERE " + fundOwned(":mutual_fund_id"),
+                parameters().addValue("sensex_candle_id", item.getSensexCandleId()).addValue("nifty50_candle_id", item.getNifty50CandleId()).addValue("mutual_fund_id", item.getMutualFundId()).addValue("amount", item.getAmount()).addValue("txn_date", item.getTxnDate()).addValue("units", item.getUnits()).addValue("avg_price", item.getAvgPrice()).addValue("txn_type", item.getTransactionType().name()).addValue("status", item.getStatus()).addValue("exchange_order_id", item.getExchangeOrderId()).addValue("remarks", item.getRemarks()).addValue("tag", item.getTag()).addValue("settlement_id", item.getSettlementId()), "mutual_fund_txn_id");
         item.setMutualFundTxnId(id);
         return findById(id);
     }
 
     @Override
     public MutualFundTxn update(MutualFundTxn item) {
-        int rows = jdbc.update("UPDATE mutual_fund_txn SET mutual_fund_id = :mutual_fund_id, amount = :amount, txn_date = :txn_date, units = :units, avg_price = :avg_price, txn_type = :txn_type, status = COALESCE(:status, status), exchange_order_id = COALESCE(:exchange_order_id, exchange_order_id), remarks = COALESCE(:remarks, remarks), tag = COALESCE(:tag, tag), settlement_id = COALESCE(:settlement_id, settlement_id), update_date = CURRENT_TIMESTAMP WHERE mutual_fund_txn_id = :id AND " + scope() + " AND " + fundOwned(":mutual_fund_id"),
+        int rows = jdbc.update("UPDATE mutual_fund_txn SET sensex_candle_id = CASE WHEN CAST(txn_date AS DATE) = CAST(:txn_date AS DATE) THEN sensex_candle_id ELSE NULL END, nifty50_candle_id = CASE WHEN CAST(txn_date AS DATE) = CAST(:txn_date AS DATE) THEN nifty50_candle_id ELSE NULL END, mutual_fund_id = :mutual_fund_id, amount = :amount, txn_date = :txn_date, units = :units, avg_price = :avg_price, txn_type = :txn_type, status = COALESCE(:status, status), exchange_order_id = COALESCE(:exchange_order_id, exchange_order_id), remarks = COALESCE(:remarks, remarks), tag = COALESCE(:tag, tag), settlement_id = COALESCE(:settlement_id, settlement_id), update_date = CURRENT_TIMESTAMP WHERE mutual_fund_txn_id = :id AND " + scope() + " AND " + fundOwned(":mutual_fund_id"),
                 parameters().addValue("mutual_fund_id", item.getMutualFundId()).addValue("amount", item.getAmount()).addValue("txn_date", item.getTxnDate()).addValue("units", item.getUnits()).addValue("avg_price", item.getAvgPrice()).addValue("txn_type", item.getTransactionType().name()).addValue("status", item.getStatus()).addValue("exchange_order_id", item.getExchangeOrderId()).addValue("remarks", item.getRemarks()).addValue("tag", item.getTag()).addValue("settlement_id", item.getSettlementId()).addValue("id", item.getMutualFundTxnId()));
         requireUpdated(rows);
         return findById(item.getMutualFundTxnId());
@@ -99,6 +99,8 @@ final class OwnedTxnRepository extends OwnedPortfolioJdbc implements MutualFundT
 	private MutualFundTxn mapRow(ResultSet rs, int rowNum) throws java.sql.SQLException {
 
 		MutualFundTxn txn = new MutualFundTxn();
+        txn.setSensexCandleId(rs.getObject("sensex_candle_id", Long.class));
+        txn.setNifty50CandleId(rs.getObject("nifty50_candle_id", Long.class));
         txn.setStatus(rs.getString("status"));
         txn.setExchangeOrderId(rs.getString("exchange_order_id"));
         txn.setRemarks(rs.getString("remarks"));

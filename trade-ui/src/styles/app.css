@@ -307,6 +307,17 @@ tbody tr:last-child td { border-bottom: 0; }
   stroke-linejoin: round;
 }
 
+.chart-benchmark-line {
+  stroke: #b45309;
+  stroke-width: 3;
+  stroke-dasharray: 8 5;
+  stroke-linejoin: round;
+}
+
+.benchmark-controls {
+  margin-top: 16px;
+}
+
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -328,6 +339,11 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .chart-legend .chart-value-swatch {
   border-color: #2563eb;
+}
+
+.chart-legend .chart-benchmark-swatch {
+  border-color: #b45309;
+  border-top-style: dashed;
 }
 
 .chart-legend .chart-bar-swatch {
@@ -353,6 +369,15 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 .chart-point:hover {
+  r: 7;
+}
+
+.chart-point.chart-benchmark-point {
+  fill: #b45309;
+}
+
+.chart-point:focus-visible {
+  outline: 2px solid #162033;
   r: 7;
 }
 

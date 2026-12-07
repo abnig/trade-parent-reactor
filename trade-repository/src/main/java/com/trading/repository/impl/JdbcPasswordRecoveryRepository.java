@@ -6,6 +6,7 @@ import com.trading.repository.PasswordRecoveryRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
@@ -48,7 +49,7 @@ public class JdbcPasswordRecoveryRepository implements PasswordRecoveryRepositor
     }
     @Transactional
     public boolean enroll(long userId, long expectedCredentialVersion, Map<Integer, String> hashes) {
-        var account = lock(userId).orElse(null);
+        RecoveryAccount account = lock(userId).orElse(null);
         if (account == null || !account.eligible() || account.credentialVersion() != expectedCredentialVersion) return false;
         jdbc.update("DELETE FROM recovery_answer WHERE user_id = ?", userId);
         hashes.forEach((question, hash) -> jdbc.update("INSERT INTO recovery_answer(user_id,question_id,answer_hash) VALUES(?,?,?)", userId, question, hash));
@@ -86,7 +87,7 @@ public class JdbcPasswordRecoveryRepository implements PasswordRecoveryRepositor
     @Transactional
     public boolean issueToken(RecoveryChallenge c, String tokenHash, Instant now, Instant expires) {
         if (c.userId() == null) return false;
-        var account = lock(c.userId()).orElse(null);
+        RecoveryAccount account = lock(c.userId()).orElse(null);
         if (account == null || !account.eligible() || account.recoveryVersion() != c.recoveryVersion()) return false;
         if (jdbc.update("UPDATE recovery_challenge SET consumed = TRUE WHERE challenge_hash = ? AND consumed = FALSE AND expires_at > ?",
                 c.hash(), Timestamp.from(now)) != 1) return false;
@@ -99,10 +100,10 @@ public class JdbcPasswordRecoveryRepository implements PasswordRecoveryRepositor
     }
     @Transactional
     public boolean complete(String tokenHash, String passwordHash, Instant now) {
-        var ids = jdbc.queryForList("SELECT user_id FROM password_reset_token WHERE token_hash = ?", Long.class, tokenHash);
+        List<Long> ids = jdbc.queryForList("SELECT user_id FROM password_reset_token WHERE token_hash = ?", Long.class, tokenHash);
         if (ids.isEmpty()) return false;
         long id = ids.getFirst();
-        var account = lock(id).orElse(null);
+        RecoveryAccount account = lock(id).orElse(null);
         if (account == null || !account.eligible()) return false;
         if (jdbc.update("DELETE FROM password_reset_token WHERE token_hash = ? AND expires_at > ?", tokenHash, Timestamp.from(now)) != 1) return false;
         jdbc.update("UPDATE users SET password = ?, credential_version = credential_version + 1, recovery_version = recovery_version + 1 WHERE id = ?", passwordHash, id);

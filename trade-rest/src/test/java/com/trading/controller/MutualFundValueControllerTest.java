@@ -35,6 +35,14 @@ import com.trading.validation.MutualFundReferenceValidator;
 @WebMvcTest(MutualFundValueController.class)
 @Import(GlobalExceptionHandler.class)
 class MutualFundValueControllerTest {
+    @MockitoBean
+    private com.trading.repository.market.MutualFundCandleService candles;
+
+    @org.junit.jupiter.api.BeforeEach
+    void configureOptionalCandles() {
+        org.mockito.Mockito.lenient().when(candles.resolveCandleIds(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(com.trading.model.result.BenchmarkCandleIds.EMPTY);
+    }
 
     @Autowired
     private MockMvc mockMvc;
@@ -99,7 +107,7 @@ class MutualFundValueControllerTest {
 
     @Test
     void formatsDatesAcrossReadEndpoints() throws Exception {
-        var value = new MutualFundValue(7L, 1L, BigDecimal.TEN, LocalDateTime.of(2026, 9, 9, 23, 30));
+        MutualFundValue value = new MutualFundValue(7L, 1L, BigDecimal.TEN, LocalDateTime.of(2026, 9, 9, 23, 30));
         when(repository.findById(7L)).thenReturn(value);
         when(repository.findAll(any())).thenReturn(List.of(value));
         when(repository.findByMutualFundId(org.mockito.ArgumentMatchers.eq(1L), any())).thenReturn(List.of(value));

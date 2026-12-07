@@ -28,7 +28,7 @@ abstract class OwnedPortfolioJdbc {
     }
 
     protected long insert(String sql, MapSqlParameterSource parameters, String key) {
-        var keys = new GeneratedKeyHolder();
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         if (jdbc.update(sql, parameters, keys, new String[]{key}) != 1) throw new EmptyResultDataAccessException(1);
         return keys.getKey().longValue();
     }

@@ -32,15 +32,15 @@ final class OwnedValueRepository extends OwnedPortfolioJdbc implements MutualFun
 
     @Override
     public MutualFundValue save(MutualFundValue item) {
-        long id = insert("INSERT INTO mutual_fund_value (mutual_fund_id, total_value, value_as_of_date) SELECT :mutual_fund_id, :total_value, :value_as_of_date WHERE " + fundOwned(":mutual_fund_id"),
-                parameters().addValue("mutual_fund_id", item.getMutualFundId()).addValue("total_value", item.getTotalValue()).addValue("value_as_of_date", item.getValueAsOfDate()), "val_id");
+        long id = insert("INSERT INTO mutual_fund_value (mutual_fund_id, total_value, value_as_of_date, sensex_candle_id, nifty50_candle_id) SELECT :mutual_fund_id, :total_value, :value_as_of_date, :sensex_candle_id, :nifty50_candle_id WHERE " + fundOwned(":mutual_fund_id"),
+                parameters().addValue("sensex_candle_id", item.getSensexCandleId()).addValue("nifty50_candle_id", item.getNifty50CandleId()).addValue("mutual_fund_id", item.getMutualFundId()).addValue("total_value", item.getTotalValue()).addValue("value_as_of_date", item.getValueAsOfDate()), "val_id");
         item.setValId(id);
         return findById(id);
     }
 
     @Override
     public MutualFundValue update(MutualFundValue item) {
-        int rows = jdbc.update("UPDATE mutual_fund_value SET mutual_fund_id = :mutual_fund_id, total_value = :total_value, value_as_of_date = :value_as_of_date WHERE val_id = :id AND " + scope() + " AND " + fundOwned(":mutual_fund_id"),
+        int rows = jdbc.update("UPDATE mutual_fund_value SET sensex_candle_id = CASE WHEN CAST(value_as_of_date AS DATE) = CAST(:value_as_of_date AS DATE) THEN sensex_candle_id ELSE NULL END, nifty50_candle_id = CASE WHEN CAST(value_as_of_date AS DATE) = CAST(:value_as_of_date AS DATE) THEN nifty50_candle_id ELSE NULL END, mutual_fund_id = :mutual_fund_id, total_value = :total_value, value_as_of_date = :value_as_of_date WHERE val_id = :id AND " + scope() + " AND " + fundOwned(":mutual_fund_id"),
                 parameters().addValue("mutual_fund_id", item.getMutualFundId()).addValue("total_value", item.getTotalValue()).addValue("value_as_of_date", item.getValueAsOfDate()).addValue("id", item.getValId()));
         requireUpdated(rows);
         return findById(item.getValId());
@@ -69,6 +69,8 @@ final class OwnedValueRepository extends OwnedPortfolioJdbc implements MutualFun
             throws java.sql.SQLException {
 
         MutualFundValue value = new MutualFundValue();
+        value.setSensexCandleId(rs.getObject("sensex_candle_id", Long.class));
+        value.setNifty50CandleId(rs.getObject("nifty50_candle_id", Long.class));
 
         value.setValId(
                 rs.getLong("val_id")

@@ -36,7 +36,7 @@ class RegistrationControllerTest {
             .andExpect(jsonPath("$.roles.length()").value(1))
             .andExpect(jsonPath("$.roles[0]").value("ROLE_USER"))
             .andExpect(jsonPath("$.password").doesNotExist());
-        var hash = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
         verify(repository).register(eq("alice"), eq("alice@example.com"), hash.capture(), eq("Alice"), isNull(), isNull(), isNull());
         assertNotEquals("a-long-password", hash.getValue());
         assertTrue(new BCryptPasswordEncoder().matches("a-long-password", hash.getValue()));

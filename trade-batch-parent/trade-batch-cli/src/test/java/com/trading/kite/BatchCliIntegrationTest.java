@@ -24,7 +24,7 @@ class BatchCliIntegrationTest {
         Files.writeString(directory.resolve("trade.csv"),
                 "TEST,INE000000001,2026-11-01,NSE,EQ,EQ,buy,false,2,100.50,123,ORDER1,2026-11-01T10:00:00\n");
         Files.copy(directory.resolve("trade.csv"), directory.resolve("second-trade.csv"));
-        try (var context = start()) {
+        try (ConfigurableApplicationContext context = start()) {
             assertThat(context.containsBean("csvProcessingJob")).isTrue();
             assertThat(context.containsBean("ledgerCsvProcessingJob")).isFalse();
             assertThat(context.containsBean("coinBatchConfiguration")).isFalse();
@@ -39,7 +39,7 @@ class BatchCliIntegrationTest {
     @Test
     void ledgerSelectionPersistsRowsAndDoesNotDiscoverTrade() throws Exception {
         Files.writeString(directory.resolve("ledger.csv"), "Deposit,2026-11-01,TEST,Receipt,0,200,200\n");
-        try (var context = start("--batch.job=ledger")) {
+        try (ConfigurableApplicationContext context = start("--batch.job=ledger")) {
             assertThat(context.containsBean("ledgerCsvProcessingJob")).isTrue();
             assertThat(context.containsBean("csvProcessingJob")).isFalse();
             JdbcTemplate jdbc = new JdbcTemplate(context.getBean(javax.sql.DataSource.class));

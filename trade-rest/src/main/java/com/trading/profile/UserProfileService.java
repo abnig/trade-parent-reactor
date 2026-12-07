@@ -1,6 +1,7 @@
 package com.trading.profile;
 
 import com.trading.model.ProfileChanges;
+import com.trading.model.ProfileCredentials;
 import com.trading.model.ProfileHintQuestion;
 import com.trading.model.UserProfile;
 import com.trading.repository.UserProfileRepository;
@@ -28,11 +29,11 @@ public class UserProfileService {
     @Transactional
     public UserProfile update(long userId, long credentialVersion, ProfileUpdateRequest request) {
         validate(request);
-        var credentials = repository.lockCredentials(userId)
+        ProfileCredentials credentials = repository.lockCredentials(userId)
                 .orElseThrow(() -> new ProfileException(HttpStatus.UNAUTHORIZED, null, "Please log in again."));
         if (!credentials.eligible() || credentials.credentialVersion() != credentialVersion)
             throw new ProfileException(HttpStatus.UNAUTHORIZED, null, "Please log in again.");
-        var current = get(userId);
+        UserProfile current = get(userId);
         boolean emailChanged = !current.email().equals(request.email());
         boolean hintChanged = request.hintQuestion() != null || request.hintAnswer() != null;
         if (emailChanged || hintChanged) {

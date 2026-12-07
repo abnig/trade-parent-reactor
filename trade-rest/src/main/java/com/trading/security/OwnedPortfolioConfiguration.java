@@ -3,6 +3,7 @@ package com.trading.security;
 import com.trading.repository.*;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.context.annotation.RequestScope;
 
@@ -10,7 +11,7 @@ import org.springframework.web.context.annotation.RequestScope;
 @Configuration
 public class OwnedPortfolioConfiguration {
     private long ownerId() {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof AccountPrincipal principal)) {
             throw new AuthenticationCredentialsNotFoundException("Login required");

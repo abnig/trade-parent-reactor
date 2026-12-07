@@ -9,7 +9,19 @@ working import. See [current status](docs/COIN_BATCH_RUNBOOK.md).
 [CoinRecord](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/model/inbound/CoinRecord.java)
 contains these fields. The configured tokenizer uses camelCase property names in
 this positional order; [CoinRecordFieldSetMapper](trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/reader/mapper/CoinRecordFieldSetMapper.java)
-still returns an empty record.
+maps all 16 fields as of 30 November 2026 (`ffe4653` plus uncommitted mapper changes).
+Text is preserved exactly, including whitespace, leading zeros, `N/A` and JSON-shaped
+tags. On 1 December 2026 the user confirmed required day/month/year trade dates and
+12-hour order times with AM/PM. Typed values permit surrounding whitespace: Java
+formatters use strict `dd/MM/uuuu` and `hh:mm a` with English AM/PM. `01/12/2026`
+and `03:55 PM` combine to `2026-12-01T15:55`; midnight/noon are handled correctly.
+Blank/null dates or times are rejected as required. Decimals use exact `BigDecimal`
+parsing without rounding; blank decimals remain `null`. Malformed values produce
+field-specific `BindException` errors without source values. ISO dates, 24-hour
+times, seconds, timestamps, offsets and grouped decimals are rejected. This
+supersedes the 30 November ISO-only mapper behavior. The configured Coin reader
+skips one CSV header line; header names/order and other business validation remain
+separate work.
 
 | CSV field | Java type | Intended destination / unresolved behavior |
 |---|---|---|
@@ -19,13 +31,13 @@ still returns an empty record.
 | `plan` | String | Fund `plan` |
 | `transaction_mode` | String | Transaction `BUY`/`SELL`; validate source mapping |
 | `settlement_id` | String | Transaction `settlementId` |
-| `trade_date` | LocalDate | Draft combines with `orderedAt` for `txnDate`; policy unresolved |
-| `ordered_at` | LocalTime | Time component; source date/time convention unresolved |
+| `trade_date` | LocalDate | Required `dd/MM/uuuu`; combines with `orderedAt` for `txnDate` |
+| `ordered_at` | LocalTime | Required English `hh:mm a`; time component of `txnDate` |
 | `folio_number` | String | Fund `folioNumber` |
 | `amount` | BigDecimal | Transaction amount |
 | `units` | BigDecimal | Transaction units |
 | `nav` | BigDecimal | Transaction average price |
-| `status` | String | Transaction status; posting eligibility needs explicit policy |
+| `status` | String | Exact `PROCESSING` is filtered before transaction output; other statuses are preserved, with remaining posting policy unresolved |
 | `exchange_order_id` | String | Transaction metadata; uniqueness/replay not implemented |
 | `remarks` | String | Transaction remarks |
 | `tag` | String | Transaction tag; preserve text rather than assuming parsed JSON |

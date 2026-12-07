@@ -1,6 +1,7 @@
 package com.trading.repository.impl;
 
 import com.trading.repository.UserRegistrationRepository;
+import java.sql.PreparedStatement;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
@@ -19,7 +20,7 @@ public class UserRegistrationRepositoryImpl implements UserRegistrationRepositor
         Integer roleId = jdbc.queryForObject("SELECT id FROM roles WHERE name = ?", Integer.class, "ROLE_USER");
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
-            var statement = connection.prepareStatement(
+            PreparedStatement statement = connection.prepareStatement(
                     "INSERT INTO users (username, email, password) VALUES (?, ?, ?)", new String[]{"id"});
             statement.setString(1, username);
             statement.setString(2, email);

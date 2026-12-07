@@ -44,10 +44,10 @@ class CoreBatchIntegrationTest {
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void hostCanImportBothPipelinesAndLaunchFilesWithoutBootOrCliProperties() throws Exception {
-        try (var context = context()) {
-            var trades = context.getBean(TradeRecordRepository.class);
-            var ledgers = context.getBean(LedgerRecordRepository.class);
-            var repository = context.getBean(JobRepository.class);
+        try (AnnotationConfigApplicationContext context = context()) {
+            TradeRecordRepository trades = context.getBean(TradeRecordRepository.class);
+            LedgerRecordRepository ledgers = context.getBean(LedgerRecordRepository.class);
+            JobRepository repository = context.getBean(JobRepository.class);
             assertThat(repository.getJobNames()).isEmpty();
             verifyNoInteractions(trades, ledgers);
             assertThatThrownBy(() -> Class.forName("com.trading.kite.TradeBatchApplication"))
@@ -83,7 +83,7 @@ class CoreBatchIntegrationTest {
 
     @Test
     void rejectsMissingInputWithoutStartingAJob() {
-        try (var context = context()) {
+        try (AnnotationConfigApplicationContext context = context()) {
             assertThatThrownBy(() -> context.getBean(BatchJobService.class)
                     .runFile(directory.resolve("missing.csv"), false)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> context.getBean(LedgerBalancesBatchJobService.class)

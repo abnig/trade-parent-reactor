@@ -1,11 +1,14 @@
 package com.trading.security;
 
+import com.trading.model.RecoveryAccount;
 import com.trading.repository.PasswordRecoveryRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -16,12 +19,12 @@ final class CredentialVersionFilter extends OncePerRequestFilter {
 
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
-        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getPrincipal() instanceof AccountPrincipal principal) {
-            var account = repository.account(principal.getId()).orElse(null);
+            RecoveryAccount account = repository.account(principal.getId()).orElse(null);
             if (account == null || !account.eligible() || account.credentialVersion() != principal.getCredentialVersion()) {
                 SecurityContextHolder.clearContext();
-                var session = request.getSession(false);
+                HttpSession session = request.getSession(false);
                 if (session != null) session.invalidate();
                 response.setStatus(401);
                 response.setContentType("application/json");

@@ -5,7 +5,9 @@ imports and MCP read tools, with an independent React UI.
 
 Batch layout updated against `5c2ec5c` plus the module split on 30 November 2026;
 other application documentation retains its stated verification dates. The Coin
-importer is being rewritten: its upload endpoint, mapper and writers are incomplete.
+importer now has upload-to-job wiring, field mapping and atomic owner-scoped transaction
+persistence. Export validation, matching/posting/replay rules and the UI receipt
+remain incomplete.
 See [Coin status](docs/COIN_BATCH_RUNBOOK.md) before attempting an import.
 
 ## Modules
@@ -59,6 +61,15 @@ fallbacks. Flyway and Hibernate schema creation are disabled: reconcile the sche
 and migration history using the [migration guide](trade-repository/src/main/resources/db/migration/README.md)
 before starting against a database.
 
+REST, MCP and the batch CLI import the same database configuration from
+[`trade-repository/src/main/resources/db/application.properties`](trade-repository/src/main/resources/db/application.properties).
+Its `application-dev.properties` and `application-prod.properties` select
+`postgresd` and `postgresp` respectively; no explicit profile defaults to `dev`.
+Credentials have no built-in fallback: provide `DB_USERNAME`/`DB_PASSWORD` or
+the standard `SPRING_DATASOURCE_*` overrides. Module-local properties retain
+their own server, mail, MCP or batch settings. After this configuration refactor,
+use a **clean** Maven build to remove the deleted module-local DB profile resources.
+
 After building, run in separate terminals:
 
 ```bash
@@ -82,8 +93,10 @@ describe routes, dates, pagination and UI behavior.
   `mvn -pl :trade-batch-cli -am package`; the guide includes `java -jar` commands
   for `--batch.job=trade` and `--batch.job=ledger`. Review inputs and deletion flags.
 - [MCP](docs/project-understanding/WORKFLOWS.md#mcp-contracts-and-independent-runtime):
-  configured on loopback port 8081. Its POM names a nonexistent main class, so
-  packaging success does not establish a runnable MCP JAR.
+  configured on loopback port 8081. After building, start with
+  `java -jar trade-mcp-server/target/trade-mcp-server-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev`.
+  Packaged startup and health were verified against disposable PostgreSQL on
+  7 December 2026; see [verification](docs/project-understanding/VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
 - [macOS deployment](DEPLOYMENT_ARCHITECTURE.md): separate REST/UI LaunchAgents,
   production ports 8888/9999, external credentials and a startup health gate.
 
