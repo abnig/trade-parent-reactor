@@ -21,7 +21,7 @@ export function investmentHistory(transactions, fundId, valueDates, fromDate = '
 
 // Shared validation and signed cash flows for both the chart and summary.
 export function normalizedTransactions(transactions, fundId) {
-  return transactions.filter(item => String(item.mutualFundId) === String(fundId)).map(item => {
+  return transactions.filter(item => item.status !== 'CANCELLED_BY_USER' && String(item.mutualFundId) === String(fundId)).map(item => {
     const time = historyDate(item.txnDate).getTime()
     const amount = Number(item.amount)
     if (!Number.isFinite(time) || item.amount == null || String(item.amount).trim() === '' ||

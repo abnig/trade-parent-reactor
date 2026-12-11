@@ -101,6 +101,13 @@ public class MutualFundRepositoryImpl implements MutualFundRepository {
 	}
 
 	@Override
+	public List<MutualFund> findByBrokerAccountIdAndIsin(Long brokerAccountId, String isin) {
+		return jdbcTemplate.query(
+				"SELECT * FROM mutual_fund WHERE broker_account_id = ? AND isin = ? ORDER BY mutual_fund_id",
+				this::mapRow, brokerAccountId, isin);
+	}
+
+	@Override
 	public Optional<MutualFund> findByIsin(String isin) {
 
 		String sql = "SELECT * FROM mutual_fund WHERE isin = ? ORDER BY mutual_fund_id LIMIT 1";

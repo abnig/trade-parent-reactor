@@ -1,6 +1,7 @@
 package com.trading.coin.batch.tasklet;
 
 import java.util.List;
+import com.trading.coin.batch.CoinImportSession;
 
 import org.springframework.batch.core.job.JobInterruptedException;
 import org.springframework.batch.core.scope.context.ChunkContext;
@@ -22,12 +23,20 @@ import com.trading.coin.batch.model.outbound.BaseOutbound;
  */
 public class CoinFileImportTasklet implements Tasklet {
     private static final int WRITE_BATCH_SIZE = 100;
+    private final CoinImportSession session;
     private final ItemReader<CoinRecord> reader;
     private final ItemProcessor<CoinRecord, List<BaseOutbound>> processor;
     private final ItemWriter<List<BaseOutbound>> writer;
 
     public CoinFileImportTasklet(ItemReader<CoinRecord> reader,
             ItemProcessor<CoinRecord, List<BaseOutbound>> processor, ItemWriter<List<BaseOutbound>> writer) {
+        this(reader, processor, writer, null);
+    }
+
+    public CoinFileImportTasklet(ItemReader<CoinRecord> reader,
+            ItemProcessor<CoinRecord, List<BaseOutbound>> processor, ItemWriter<List<BaseOutbound>> writer,
+            CoinImportSession session) {
+        this.session = session;
         this.reader = reader;
         this.processor = processor;
         this.writer = writer;
@@ -35,6 +44,7 @@ public class CoinFileImportTasklet implements Tasklet {
 
     @Override
     public RepeatStatus execute(StepContribution contribution, ChunkContext context) throws Exception {
+        if (session != null) session.begin(contribution.getStepExecution());
         Chunk<List<BaseOutbound>> outputs = new Chunk<List<BaseOutbound>>();
         while (true) {
             checkStopped(contribution);
@@ -54,6 +64,7 @@ public class CoinFileImportTasklet implements Tasklet {
         }
         if (!outputs.isEmpty()) write(outputs, contribution);
         checkStopped(contribution);
+        if (session != null) session.complete();
         return RepeatStatus.FINISHED;
     }
 

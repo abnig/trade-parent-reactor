@@ -294,3 +294,25 @@ test('forgot username sends an email address with CSRF protection and returns ge
   })
   assert.deepEqual(await api.auth.forgotUsername({ email: 'alice@example.com' }), { message })
 })
+
+
+test('Coin history pages rows and transactions and protects file undo with CSRF', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/auth/csrf') return new Response(JSON.stringify({ headerName: 'X-CSRF-TOKEN', token: 'csrf' }))
+    calls.push(url)
+    if (url.endsWith('/undo')) {
+      assert.equal(options.method, 'POST')
+      assert.equal(options.headers['X-CSRF-TOKEN'], 'csrf')
+      assert.equal(options.credentials, 'same-origin')
+    }
+    return new Response(JSON.stringify({ status: 'CANCELLED_BY_USER', content: [] }))
+  })
+  await api.coinUploads.all({ page: 1, size: 10 })
+  await api.coinUploads.rows(5, { page: 2, size: 20, outcome: 'IGNORED_PROCESSING' })
+  await api.coinUploads.transactions(5, { page: 0, size: 20 })
+  assert.equal((await api.coinUploads.undo(5)).status, 'CANCELLED_BY_USER')
+  assert.deepEqual(calls, ['/api/coin-uploads?page=1&size=10',
+    '/api/coin-uploads/5/rows?page=2&size=20&outcome=IGNORED_PROCESSING',
+    '/api/coin-uploads/5/transactions?page=0&size=20', '/api/coin-uploads/5/undo'])
+})

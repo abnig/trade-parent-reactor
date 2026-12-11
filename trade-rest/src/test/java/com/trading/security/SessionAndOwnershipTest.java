@@ -54,6 +54,7 @@ class SessionAndOwnershipTest {
         }
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN source_upload_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.execute("""
@@ -105,6 +106,35 @@ class SessionAndOwnershipTest {
         assertTrue(repositories.funds(3).findByIsin("SHARED-ISIN").isEmpty());
         assertTrue(repositories.funds(1).findByIsin("UNASSIGNED").isEmpty());
         assertTrue(repositories.funds(1).findByIsin("MISSING").isEmpty());
+    }
+
+    @Test void accountIsinCandidatesPreserveAllFoliosAndEnforceOwnerAndAccountScopes() {
+        jdbc.update("UPDATE mutual_fund SET isin='SHARED-ISIN', folio_number='0001', plan='Direct'");
+        jdbc.update("INSERT INTO mutual_fund_broker_account(broker_name,account_id,owner_user_id) VALUES('Second','Account 4',1)");
+        jdbc.update("INSERT INTO mutual_fund(broker_account_id,mutual_fund_name,isin,folio_number) VALUES(4,'Second account','SHARED-ISIN','0001')");
+        for (String folio : new String[]{"0002", "0001", null}) {
+            jdbc.update("INSERT INTO mutual_fund(broker_account_id,mutual_fund_name,isin,folio_number,plan) VALUES(1,'Candidate','SHARED-ISIN',?,'Direct')", folio);
+        }
+        jdbc.update("INSERT INTO mutual_fund(broker_account_id,mutual_fund_name,isin,folio_number) VALUES(1,'Other ISIN','OTHER-ISIN','0001')");
+        com.trading.repository.MutualFundRepository owned = repositories.funds(1);
+        List<com.trading.model.MutualFund> candidates = owned.findByBrokerAccountIdAndIsin(1L, "SHARED-ISIN");
+        assertEquals(4, candidates.size());
+        assertEquals(java.util.Arrays.asList("0001", "0002", "0001", null),
+                candidates.stream().map(com.trading.model.MutualFund::getFolioNumber).toList());
+        assertTrue(candidates.stream().allMatch(fund -> fund.getBrokerAccountId() == 1L
+                && "SHARED-ISIN".equals(fund.getIsin()) && "Direct".equals(fund.getPlan())));
+        assertEquals(1, owned.findByBrokerAccountIdAndIsin(4L, "SHARED-ISIN").size());
+        assertTrue(owned.findByBrokerAccountIdAndIsin(2L, "SHARED-ISIN").isEmpty());
+        assertTrue(owned.findByBrokerAccountIdAndIsin(3L, "SHARED-ISIN").isEmpty());
+        assertTrue(repositories.funds(2).findByBrokerAccountIdAndIsin(1L, "SHARED-ISIN").isEmpty());
+        assertTrue(owned.findByBrokerAccountIdAndIsin(1L, "SHARED-ISIN' OR 1=1 --").isEmpty());
+        com.trading.repository.MutualFundRepository global = new com.trading.repository.impl.MutualFundRepositoryImpl(jdbc);
+        assertEquals(candidates.stream().map(com.trading.model.MutualFund::getMutualFundId).toList(),
+                global.findByBrokerAccountIdAndIsin(1L, "SHARED-ISIN").stream()
+                        .map(com.trading.model.MutualFund::getMutualFundId).toList());
+        assertEquals(1, global.findByBrokerAccountIdAndIsin(2L, "SHARED-ISIN").size());
+        assertEquals(1, global.findByBrokerAccountIdAndIsin(4L, "SHARED-ISIN").size());
+        assertTrue(global.findByBrokerAccountIdAndIsin(1L, "SHARED-ISIN' OR 1=1 --").isEmpty());
     }
 
     private MockHttpServletRequestBuilder secured(MockHttpServletRequestBuilder request, MockHttpSession session) throws Exception {
@@ -194,6 +224,14 @@ class SessionAndOwnershipTest {
                     .param("password", username.equals("alice") ? "wrong" : PASSWORD), new MockHttpSession()))
                     .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value("Invalid username or password."));
         }
+    }
+
+    @Test void coinHistoryRequiresAuthenticationAndUndoRequiresCsrf() throws Exception {
+        mvc.perform(get("/api/coin-uploads")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/coin-uploads/1/rows")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/coin-uploads/1/undo")).andExpect(status().isUnauthorized());
+        MockHttpSession session = login("alice");
+        mvc.perform(post("/api/coin-uploads/1/undo").session(session)).andExpect(status().isForbidden());
     }
 
     @Test void csrfRequiredForLoginRegistrationAndAuthenticatedWrites() throws Exception {

@@ -12,6 +12,9 @@ public interface MutualFundRepository {
 	
 	Optional<MutualFund> findByIsin(String isin);
 
+	/** All account/ISIN candidates, including duplicate and incomplete folios, within this repository's scope. */
+	List<MutualFund> findByBrokerAccountIdAndIsin(Long brokerAccountId, String isin);
+
 	// READ - Find all
 	List<MutualFund> findAll(PageRequest pageRequest);
 

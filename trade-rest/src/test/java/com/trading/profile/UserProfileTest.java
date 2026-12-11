@@ -52,6 +52,7 @@ class UserProfileTest {
         }
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN source_upload_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);

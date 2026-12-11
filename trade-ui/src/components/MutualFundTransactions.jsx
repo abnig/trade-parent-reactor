@@ -1,5 +1,6 @@
 import DateInput from './DateInput'
 import CoinUploadForm from './CoinUploadForm'
+import CoinUploadHistory from './CoinUploadHistory'
 import { useEffect, useRef, useState } from 'react'
 import api from '../api/api'
 import Pagination from './Pagination'
@@ -28,6 +29,7 @@ export default function MutualFundTransactions() {
   const [uploading, setUploading] = useState(false)
   const [uploadMessage, setUploadMessage] = useState('')
   const [uploadFile, setUploadFile] = useState(null)
+  const [showHistory, setShowHistory] = useState(false)
   const uploadInput = useRef(null)
 
   useEffect(() => {
@@ -135,6 +137,7 @@ export default function MutualFundTransactions() {
 
   const imported = (file) => {
     setUploadFile(null)
+    setShowHistory(true)
     setUploadMessage(`${file.name}: import completed.`)
   }
 
@@ -144,6 +147,9 @@ export default function MutualFundTransactions() {
     {uploadMessage && <div className="success" role="status">{uploadMessage}</div>}
     {uploadFile && <CoinUploadForm file={uploadFile} uploading={uploading} setUploading={setUploading}
       onCancel={() => setUploadFile(null)} onImported={imported} onSettled={() => { reload(); reloadSummary() }} />}
+    <button type="button" className="secondary" onClick={() => setShowHistory(value => !value)}>{showHistory ? 'Hide upload history' : 'View uploaded files'}</button>
+    {showHistory && <CoinUploadHistory refreshKey={refreshKey} uploading={uploading}
+      onChanged={() => { reset(); reload(); reloadSummary() }} onReload={() => uploadInput.current?.click()} />}
     {showForm && <form className="form-card" onSubmit={submit}><div className="form-grid">
       <label>Mutual Fund<select required value={form.mutualFundId} onChange={e => setForm({ ...form, mutualFundId: e.target.value })}><option value="">Select fund</option>{funds.map(f => <option key={f.mutualFundId} value={f.mutualFundId}>{f.mutualFundName}</option>)}</select></label>
       <label>Transaction Type<select value={form.transactionType} onChange={e => setForm({ ...form, transactionType: e.target.value })}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
@@ -162,7 +168,7 @@ export default function MutualFundTransactions() {
     </section>}
     {!selectedFundId ? <FundInvestmentOverview funds={funds} loading={fundsLoading} error={fundsError} /> : <>
     <div className="table-wrap"><table><thead><tr><th>Mutual Fund</th><th>Type</th><th>Amount</th><th>Units</th><th>Avg Price</th><th>Transaction Date</th><th>Order Metadata</th><th>Actions</th></tr></thead><tbody>
-      {loading ? <tr><td colSpan="8" className="empty">Loading...</td></tr> : items.length === 0 ? <tr><td colSpan="8" className="empty">No transactions found.</td></tr> : items.map(t => <tr key={t.mutualFundTxnId}><td>{fundName(t.mutualFundId)}</td><td>{t.transactionType}</td><td>{formatNumber(t.amount)}</td><td>{formatNumber(t.units)}</td><td>{formatNumber(t.avgPrice)}</td><td>{formatDate(t.txnDate)}</td><td><TransactionMetadataDetails transaction={t} /></td><td><div className="actions"><button onClick={() => { setForm({ mutualFundId: String(t.mutualFundId), transactionType: t.transactionType || 'BUY', amount: String(t.amount ?? ''), units: String(t.units ?? ''), avgPrice: String(t.avgPrice ?? ''), txnDate: toInputDate(t.txnDate), status: t.status ?? '', exchangeOrderId: t.exchangeOrderId ?? '', remarks: t.remarks ?? '', tag: t.tag ?? '', settlementId: t.settlementId ?? '' }); setEditingId(t.mutualFundTxnId); setShowForm(true) }}>Edit</button><button className="danger-text" onClick={() => remove(t.mutualFundTxnId)}>Delete</button></div></td></tr>)}
+      {loading ? <tr><td colSpan="8" className="empty">Loading...</td></tr> : items.length === 0 ? <tr><td colSpan="8" className="empty">No transactions found.</td></tr> : items.map(t => <tr key={t.mutualFundTxnId}><td>{fundName(t.mutualFundId)}</td><td>{t.transactionType}</td><td>{formatNumber(t.amount)}</td><td>{formatNumber(t.units)}</td><td>{formatNumber(t.avgPrice)}</td><td>{formatDate(t.txnDate)}</td><td><TransactionMetadataDetails transaction={t} /></td><td>{t.sourceUploadId != null ? <span>Imported · Upload #{t.sourceUploadId}. Use file undo to change.</span> : <div className="actions"><button onClick={() => { setForm({ mutualFundId: String(t.mutualFundId), transactionType: t.transactionType || 'BUY', amount: String(t.amount ?? ''), units: String(t.units ?? ''), avgPrice: String(t.avgPrice ?? ''), txnDate: toInputDate(t.txnDate), status: t.status ?? '', exchangeOrderId: t.exchangeOrderId ?? '', remarks: t.remarks ?? '', tag: t.tag ?? '', settlementId: t.settlementId ?? '' }); setEditingId(t.mutualFundTxnId); setShowForm(true) }}>Edit</button><button className="danger-text" onClick={() => remove(t.mutualFundTxnId)}>Delete</button></div>}</td></tr>)}
     </tbody></table></div>
     {!loading && <Pagination {...paging} loading={loading} onPrevious={() => setPaging(c => ({ ...c, page: c.page - 1 }))} onNext={() => setPaging(c => ({ ...c, page: c.page + 1 }))} onSizeChange={(size) => setPaging(c => ({ ...c, page: 0, size }))} />}
     </>}

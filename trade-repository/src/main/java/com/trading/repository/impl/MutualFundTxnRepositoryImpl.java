@@ -29,7 +29,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
                        COALESCE(SUM(CASE WHEN t.txn_type = 'BUY' THEN t.amount
                                          WHEN t.txn_type = 'SELL' THEN -t.amount ELSE 0 END), 0) AS total_invested
                 FROM mutual_fund f
-                LEFT JOIN mutual_fund_txn t ON t.mutual_fund_id = f.mutual_fund_id
+                LEFT JOIN mutual_fund_txn t ON t.mutual_fund_id = f.mutual_fund_id AND t.status IS DISTINCT FROM 'CANCELLED_BY_USER'
                 GROUP BY f.mutual_fund_id, f.mutual_fund_name
                 ORDER BY f.mutual_fund_name, f.mutual_fund_id
                 """;
@@ -41,13 +41,19 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 	// CREATE
 	@Override
 	public MutualFundTxn save(MutualFundTxn txn) {
+        TxnWriteGuard.validateStatus(txn);
+        if (txn.getSourceUploadId() != null) {
+            Long valid = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM coin_upload_file_dtls u JOIN mutual_fund_broker_account b ON b.owner_user_id=u.owner_user_id JOIN mutual_fund f ON f.broker_account_id=b.broker_account_id WHERE u.upload_id=? AND f.mutual_fund_id=? AND u.status='RUNNING'",
+                    Long.class, txn.getSourceUploadId(), txn.getMutualFundId());
+            if (valid != 1) throw new com.trading.repository.CoinUploadStateException("Invalid transaction file provenance.");
+        }
 
         String sql = """
                 INSERT INTO mutual_fund_txn
                     (mutual_fund_id,
                      amount,
-                     txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     txn_date, units, avg_price, txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id, source_upload_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING mutual_fund_txn_id
                 """;
 
@@ -60,7 +66,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
                 txn.getUnits(),
                 txn.getAvgPrice(),
                 txn.getTransactionType().name(),
-                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId(), txn.getSensexCandleId(), txn.getNifty50CandleId()
+                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId(), txn.getSensexCandleId(), txn.getNifty50CandleId(), txn.getSourceUploadId()
         );
 
         txn.setMutualFundTxnId(generatedId);
@@ -79,8 +85,9 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id, source_upload_id
 				FROM mutual_fund_txn
+                WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER'
 				ORDER BY mutual_fund_txn_id
 				LIMIT ? OFFSET ?
 				""";
@@ -90,7 +97,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 
 	@Override
 	public long count() {
-		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn", Long.class);
+		return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER'", Long.class);
 	}
 
 	// READ - Find by ID
@@ -104,9 +111,9 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id, source_upload_id
 				FROM mutual_fund_txn
-				WHERE mutual_fund_txn_id = ?
+				WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER' AND mutual_fund_txn_id = ?
 				""";
 
 		return jdbcTemplate.queryForObject(sql, this::mapRow, id);
@@ -123,9 +130,9 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				       create_date,
 				       update_date,
 				       txn_date,
-				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id
+				       txn_type, status, exchange_order_id, remarks, tag, settlement_id, sensex_candle_id, nifty50_candle_id, source_upload_id
 				FROM mutual_fund_txn
-				WHERE mutual_fund_id = ?
+				WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER' AND mutual_fund_id = ?
 				ORDER BY txn_date DESC, mutual_fund_txn_id
 				LIMIT ? OFFSET ?
 				""";
@@ -136,7 +143,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 	@Override
 	public long countByMutualFundId(Long mutualFundId) {
 		return jdbcTemplate.queryForObject(
-				"SELECT COUNT(*) FROM mutual_fund_txn WHERE mutual_fund_id = ?", Long.class, mutualFundId);
+				"SELECT COUNT(*) FROM mutual_fund_txn WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER' AND mutual_fund_id = ?", Long.class, mutualFundId);
 	}
 
 	@Override
@@ -144,7 +151,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 		String sql = """
 				SELECT COALESCE(SUM(amount), 0) AS total_value,
 				       COALESCE(SUM(units), 0) AS total_units
-				FROM mutual_fund_txn
+				FROM mutual_fund_txn WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER'
 				""";
 		return jdbcTemplate.queryForObject(sql, this::mapSummaryRow);
 	}
@@ -155,7 +162,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 				SELECT COALESCE(SUM(amount), 0) AS total_value,
 				       COALESCE(SUM(units), 0) AS total_units
 				FROM mutual_fund_txn
-				WHERE mutual_fund_id = ?
+				WHERE status IS DISTINCT FROM 'CANCELLED_BY_USER' AND mutual_fund_id = ?
 				""";
 		return jdbcTemplate.queryForObject(sql, this::mapSummaryRow, mutualFundId);
 	}
@@ -163,6 +170,8 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 	// UPDATE
 	@Override
 	public MutualFundTxn update(MutualFundTxn txn) {
+        TxnWriteGuard.validateManual(txn);
+        requireEditable(txn.getMutualFundTxnId());
 
 		String sql = """
 				       UPDATE mutual_fund_txn
@@ -178,7 +187,7 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
                            tag = COALESCE(?, tag),
                            settlement_id = COALESCE(?, settlement_id),
 				           update_date = CURRENT_TIMESTAMP
-				       WHERE mutual_fund_txn_id = ?
+				       WHERE mutual_fund_txn_id = ? AND source_upload_id IS NULL
 				       """;
 
 		jdbcTemplate.update(sql, txn.getMutualFundId(), txn.getAmount(), txn.getTxnDate(), txn.getUnits(),
@@ -190,20 +199,39 @@ public class MutualFundTxnRepositoryImpl implements MutualFundTxnRepository {
 	// DELETE
 	@Override
 	public boolean deleteById(Long id) {
+        requireEditable(id);
 
 		String sql = """
 				DELETE FROM mutual_fund_txn
-				WHERE mutual_fund_txn_id = ?
+				WHERE mutual_fund_txn_id = ? AND source_upload_id IS NULL
 				""";
 
 		return jdbcTemplate.update(sql, id) > 0;
 	}
+
+    private void requireEditable(Long id) {
+        List<Long> origins = jdbcTemplate.query("SELECT source_upload_id FROM mutual_fund_txn WHERE mutual_fund_txn_id=?",
+                (rs, row) -> rs.getObject(1, Long.class), id);
+        if (origins.stream().anyMatch(java.util.Objects::nonNull)) throw TxnWriteGuard.imported();
+    }
+    @Override public List<MutualFundTxn> findActiveByAccountAndOrderId(Long accountId, String orderId) {
+        return jdbcTemplate.query("SELECT * FROM mutual_fund_txn WHERE exchange_order_id=? AND status IS DISTINCT FROM 'CANCELLED_BY_USER'"
+                + " AND mutual_fund_id IN (SELECT mutual_fund_id FROM mutual_fund WHERE broker_account_id=?)", this::mapRow, orderId, accountId);
+    }
+    @Override public List<MutualFundTxn> findByUploadId(long uploadId, PageRequest page) {
+        return jdbcTemplate.query("SELECT * FROM mutual_fund_txn WHERE source_upload_id=? ORDER BY mutual_fund_txn_id LIMIT ? OFFSET ?",
+                this::mapRow, uploadId, page.size(), page.offset());
+    }
+    @Override public long countByUploadId(long uploadId) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM mutual_fund_txn WHERE source_upload_id=?", Long.class, uploadId);
+    }
 
 	private MutualFundTxn mapRow(ResultSet rs, int rowNum) throws java.sql.SQLException {
 
 		MutualFundTxn txn = new MutualFundTxn();
         txn.setSensexCandleId(rs.getObject("sensex_candle_id", Long.class));
         txn.setNifty50CandleId(rs.getObject("nifty50_candle_id", Long.class));
+        txn.setSourceUploadId(rs.getObject("source_upload_id", Long.class));
         txn.setStatus(rs.getString("status"));
         txn.setExchangeOrderId(rs.getString("exchange_order_id"));
         txn.setRemarks(rs.getString("remarks"));

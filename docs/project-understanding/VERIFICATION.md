@@ -1,10 +1,215 @@
 # Verification evidence and limits
 
-Batch split verification baseline: `5c2ec5c` plus the module split, tested before publication,
-branch `feature/coin-batch-zerodha-upload`.
 Results below are dated execution records, not assertions about a running deployment.
-The former Coin importer/tests were removed; historical success does not validate
-the unfinished replacement. Full earlier narratives remain in Git history.
+Older importer/test results describe their dated implementations. Current Coin
+feature verification is recorded below; the later local startup check proves
+connectivity only. Historical baselines remain attached to their dated results.
+
+<a id="local-rest-startup-credentials"></a>
+
+## Local REST startup credentials — 11 December 2026
+
+At HEAD `7e7d079` on `fix/coin-folio-identity`, with the existing Coin feature and
+documentation changes preserved, the user reported PostgreSQL rejecting the literal
+`${DB_USERNAME}` during `mvn -f trade-rest/pom.xml -Pdev spring-boot:run`.
+Tomcat still started; that message did not establish database connectivity.
+
+**C:** The shared [database properties](../../trade-repository/src/main/resources/db/application.properties)
+require external DB credentials or standard Spring datasource overrides. The dev
+profile supplies only the database target; direct Maven startup does not source
+the deployment wrapper's environment file. Neither credential variables nor the
+documented local file were present in the inspected environment.
+
+**R:** Read-only `SELECT 1` against the configured local dev database succeeded
+with the existing local PostgreSQL login and no interactive password. Created an
+ignored `.env.dev` containing explicit datasource overrides, with owner-only 0600
+permissions. Values are deliberately omitted from this evidence. Loaded the file
+and ran `mvn -o -f trade-rest/pom.xml -Pdev spring-boot:run` with a temporary
+`--server.port=16666` override, using the JDK on PATH (27.0.1.1).
+At 22:09:39 +05:30, Hikari added a PostgreSQL connection and completed startup;
+REST started at 22:09:40. `/actuator/health` returned `status: UP`.
+Log: `/private/tmp/trade-rest-credential-check.log`. The temporary process was
+stopped cleanly and its port was checked closed. The user's existing port-6666
+process was not stopped or reconfigured.
+The final check of the user's current port-6666 instance returned health DOWN;
+the validated environment settings still need to be loaded when that instance is restarted.
+
+**Limits:** This checks the single-module Maven launch and installed dependencies,
+not a newly installed reactor or the V21 schema/business endpoints. No migrations,
+application data changes, provider calls or browser session were performed. No
+application source/configuration defaults changed and no tests were rerun. Follow
+[local startup setup](../../README.md#database-credentials-for-local-startup) to load
+the local file in the user's terminal before restarting the original instance.
+
+## Documentation reconciliation — 11 December 2026
+
+Reviewed all 11 retained Markdown files against HEAD `7e7d079` plus the pending
+Coin implementation. Updated the 10 topical guides/logs; AGENTS.md is unchanged.
+The [reading map](../PROJECT_UNDERSTANDING.md#reading-map) remains canonical; no
+additional overlapping guide was introduced. Replaced the superseded duplicate
+finder draft with a concise decision record and links to implemented behavior.
+Aligned V21, the active ERD, processor detection, file provenance/undo/reload,
+cancelled financial reads, imported-row guards, API/UI and rollout requirements.
+Kept historical schema snapshots and dated test/learning evidence intact.
+
+**Passed:** 595 local links/anchors across 11 Markdown files, one H1 and balanced
+code fences per document, and `git diff --check`. SHA-256 comparison of 344
+tracked/untracked project paths against the saved pre-task baseline found changes
+only in the 10 topical Markdown files, with AGENTS.md unchanged. Check log:
+`/private/tmp/coin-md-consolidation-checks.log`. The separate startup correction above created
+only an ignored local environment file; Java, SQL, POM, UI and committed runtime
+configuration are unchanged by this reconciliation. Earlier feature tests/builds
+below were not rerun. No commit or push was performed.
+
+<a id="coin-file-history-verification"></a>
+
+## Coin duplicates, file history and undo — 11 December 2026
+
+Baseline `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4`, branch
+`fix/coin-folio-identity`, plus the feature changes and pre-existing uncommitted
+Markdown consolidation. The user approved implementation and explicitly requested
+the JDK on PATH; `java -version` and `mvn -version` both reported Homebrew
+27.0.1.1. No JAVA_HOME override or POM Java target change was used for verification.
+
+**Executed:** `mvn -o -Pdev test` passed all nine reactor projects: **471 tests,
+zero failures/errors/skips** (repository 41, batch core 113, CLI 4, REST 313).
+Log: `/private/tmp/coin-feature-tests.log`, completed at 15:48:09 +05:30.
+`mvn -o -Pdev -DskipTests verify` then passed packaging/repackaging and report
+checks across nine projects at 21:42:04 +05:30; this second command did not rerun tests.
+`npm --prefix trade-ui test` passed **138 tests** and
+`npm --prefix trade-ui run build` passed (59 modules).
+UI logs: `/private/tmp/coin-feature-ui-tests.log`, `/private/tmp/coin-feature-ui-build.log`.
+Final static checks: `git diff --check` passed; 585 local links across 11 retained
+Markdown files resolved; no new Java `var` declarations were found.
+Maven cache locks and the UI local-server binding required execution outside the
+filesystem/network sandbox. Docker Desktop was started for disposable PostgreSQL.
+
+Coverage includes processor buffered/older duplicates, scale-insensitive numeric
+comparison, unusable order identity, precision/reserved status rejection; mixed
+posted/ignored/duplicate history; duplicates after the 100-output writer flush;
+zero-posting files; JSON paging/ownership/reference integrity; same-order changed
+facts causing whole-file rollback; retry reset and stable generation; atomic/idempotent
+undo; overlapping creator-file ownership; cancellation-aware summaries/analytics;
+new generation after cancellation; imported CRUD protection; foreign file 404 and
+CSRF/authentication enforcement; nonblocking owner locks across separate launcher
+instances; attempt-token protection from stale results; uncertain-outcome replay
+blocking; migration adoption of legacy filename metadata. The regression fixtures
+were updated where earlier tests deliberately expected duplicate inserts or edits
+to imported transactions. A test-only database check still verifies a real late
+PostgreSQL write failure after the first writer batch.
+
+Synthetic default-limit check in
+[PostgresCoinPersistenceIntegrationTest](../../trade-rest/src/test/java/com/trading/upload/PostgresCoinPersistenceIntegrationTest.java):
+10,485,659 input bytes; 81,283 ignored source rows; 39,573,739 JSON text bytes;
+1,541 ms import and 200 ms final filtered page. Observed JVM heap high-water sample
+was 481,457,264 bytes, including the test JVM's other allocations; this is not an
+isolated allocation delta or production SLA. The existing configurable 100 MiB
+ceiling and arbitrary posted/provider-heavy files were not capacity-tested. The
+single JSONB design grows memory/document cost with file size; lists/undo do not
+read or rewrite the full document.
+
+**Limits:** migrations ran only on disposable PostgreSQL with selected existing
+migration chains. V21 is prepared, not applied to an application database. No live
+source records, provider calls, service deployment/restart, historical repair,
+commit or push occurred. UI verification is component/API/server tests and a Vite
+build; a live end-to-end browser session was not exercised. Strict header validation,
+provider status transitions, manual/API creation races and operational reconciliation
+of uncertain legacy uploads remain outside this fix.
+
+## Markdown consolidation — 7 December 2026
+
+The task began on `fix/coin-folio-identity` at `f7b2be9` with the prior implementation
+and handoff changes. During work, HEAD advanced to `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4`
+(`S1/P1 issues`); the saved working documentation and its uncommitted verification
+entry were preserved. `main` remains at `f7b2be9`. This task did not commit or push.
+
+Consolidated **22 source Markdown files into 11**. The
+[project reading map](../PROJECT_UNDERSTANDING.md#reading-map) owns navigation.
+Architecture now includes component/batch references; deployment includes installation
+and candle backfill; the data model includes migration operations; workflows include
+analytics/access gaps; Coin owns source fields, retained requirements, approved
+identity design, regression cases and the reusable review checklist. The old Coin
+completion review is preserved below as dated evidence, rather than current behavior.
+
+Corrected superseded current statements about Coin missing-fund rejection and
+identity matching, DB credential fallbacks, shared-config test execution, benchmark
+availability and dual candle references. Historical dates/results remain explicit.
+The macOS launcher still requests Java 25 independently of the user's JDK 27 shell
+profile; the operations guide now distinguishes those settings.
+
+**Static verification only:** All retained documents have one H1, balanced fenced
+blocks and resolving local file/heading/HTML-anchor links. `git diff --check`
+passed. SHA-256 comparison against the pre-consolidation snapshot confirmed that
+all tracked non-Markdown files are unchanged; `AGENTS.md` is byte-for-byte unchanged.
+Check output: `/tmp/trade-markdown-consolidation-checks.log`. No build/test execution,
+service launch, database access or external-link availability check was performed.
+The earlier 450-test pass belongs to the implementation task below.
+
+## Coin account and folio identity fix — 7 December 2026
+
+Baseline `f7b2be91be3d2d3ace426b5e075359f6380c6e4a`, initially on `main`, with
+the preceding plan/handoff edits preserved. The user approved implementation and
+all needed tests, then requested a separate branch. All working changes are on
+`fix/coin-folio-identity`; `main` remains at the baseline, with no commit or push.
+
+**C:** [CoinRecordProcessor](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/batch/processor/CoinRecordProcessor.java)
+requires one owned client account, loads every account/ISIN candidate and matches
+the source folio explicitly. It rejects duplicate identities, ambiguous accounts,
+unusable source identifiers, unresolved legacy folios and conflicting nonblank
+plans. Unique complete matches and genuinely missing-fund creation retain CSV
+facts and whole-file atomicity. The additive
+[`findByBrokerAccountIdAndIsin` repository contract](../../trade-repository/src/main/java/com/trading/repository/MutualFundRepository.java)
+preserves owner SQL restrictions and leaves `findByIsin` compatible for other callers.
+
+**T, before fix:** Two new production-pipeline PostgreSQL tests failed against the
+old processor: the second account returned 500 instead of 204, and the source-folio
+fund received zero transactions because the first folio was selected. Log:
+`/tmp/coin-folio-before-fix.log`.
+
+**T, focused after fix:** 127 tests passed, zero failures/errors/skips, across
+`CoinRecordProcessorTest` (50), `CoinFileAtomicityIntegrationTest` (5),
+`PostgresCoinAtomicityIntegrationTest` (3), `PostgresCoinPersistenceIntegrationTest`
+(31), `SessionAndOwnershipTest` (19) and its PostgreSQL subclass (19). The real
+multipart tests verify both reported regressions, separate new folios across
+writer batches, same-ISIN creation across accounts, and row-151 rollback/retry for
+ambiguous accounts, duplicate funds, incomplete folios and plan conflicts. The
+ownership suite checks all candidates, both SQL implementations, foreign/unassigned
+accounts and parameter binding. Log: `/tmp/coin-folio-focused-tests.log`.
+
+The first full clean build caught seven failures in `PostgresBenchmarkLinkingTest`:
+its stored fund lacked a folio while the CSV supplied `0001`. The fixture now
+includes that folio and `Direct` plan; benchmark behavior/assertions are unchanged.
+Initial full-build log: `/tmp/coin-folio-first-full-verify.log`.
+
+**T, final full regression:** `JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home
+mvn -o -Pdev clean verify` passed all nine reactor projects and **450 tests**, with
+zero failures/errors/skips (repository 41, batch core 104, CLI 4, REST 301). Log:
+`/tmp/coin-folio-full-verify.log`. JaCoCo reports all 70 processor lines and all 50
+branches covered; no execution-data/class mismatch warnings were found. This run
+also executed the shared-database configuration tests that had been left unrun in
+the earlier MCP refactor. `git diff --check` and the plan's local-link/whitespace
+checks passed. UI tests/build were not repeated for this backend-only change.
+
+Build environment: the configured Java 25 home was no longer installed. Tests use
+the installed Homebrew JDK 27 through a command-local `JAVA_HOME`, while the POM's
+Java 25 source/target settings are unchanged. Maven cache locks required execution
+outside the filesystem sandbox. Database tests use disposable PostgreSQL 16 and
+synthetic records/provider responses, not an application database or live Upstox.
+
+**R, shell profile:** At the user's request, the obsolete Java 25 lookup in
+`~/.zshrc` was replaced with
+`/opt/homebrew/opt/openjdk@27/libexec/openjdk.jdk/Contents/Home`, and the Java PATH
+export was quoted. The original was backed up to
+`~/.zshrc.before-java-home-20261207.bak`. A fresh interactive login shell confirmed
+that `JAVA_HOME`, `java -version` and `mvn -version` resolve JDK 27.0.1.1. Log:
+`/tmp/coin-java-profile-verification.log`. Existing terminals need to reload the
+profile; the repository's Java target remains 25.
+
+No migration, data repair, deployment, existing-service restart, commit or push.
+Transaction-level deduplication remains P1, and cross-process missing-fund creation
+can still race without database-backed uniqueness. Previous wrong links require a
+separately authorized source-export audit. This change does not establish a live
+browser upload or packaged Java 25 runtime check.
 
 ## P1 blocker review — 7 December 2026
 
@@ -14,7 +219,10 @@ owner-scoped REST/security, benchmark history, batch configuration and executabl
 packaging. This was a review; no application code, schema or dependency was changed.
 
 The review found three P1 issues. Finding 3 was fixed in the subsequent
-[MCP follow-up](#mcp-packaged-main-class-fix--7-december-2026); findings 1 and 2 remain open.
+[MCP follow-up](#mcp-packaged-main-class-fix--7-december-2026), and finding 2 in the
+[Coin identity follow-up](#coin-account-and-folio-identity-fix--7-december-2026).
+Finding 1, transaction-level duplication, remains open. The numbered findings below
+retain the original review evidence.
 
 1. **Duplicate Coin transactions silently change financial totals.**
    [CoinTransactionUploadJobService.runFile](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/coin/service/CoinTransactionUploadJobService.java)
@@ -122,7 +330,7 @@ refactor, explicitly reserving the build for themselves.
 `trade-repository`, with its dev/prod siblings supplying the database URLs.
 Credentials are external with no fallback. MCP's manual datasource/JDBC beans and
 its DB-only profile files were removed; module-specific settings stay local.
-See [configuration and source links](COMPONENTS.md#shared-database-configuration--7-december-2026).
+See [configuration and source links](../../ARCHITECTURE.md#shared-database-configuration--7-december-2026).
 
 **Static checks:** All three imports point to the shared files, duplicated
 datasource keys are absent from the executable application properties, deleted
@@ -454,7 +662,7 @@ The mapper does not implement headers, required-field/posting validation or data
 writes. The full run still covers the known missing-account failure, not successful
 portfolio import. UI source was unchanged and UI tests were not rerun. No live
 application data, migrations or services were changed. See the [detailed completion
-review](../COIN_BATCH_RUNBOOK.md#detailed-completion-review--30-november-2026).
+review](#detailed-completion-review--30-november-2026).
 
 ## Coin upload-to-job integration — 30 November 2026
 
@@ -709,7 +917,7 @@ predates this follow-up; no live call or full regression suite was rerun.
 
 Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975` plus the pending V18/V19,
 candle-link implementation and pre-existing staged V16 edit. See
-[implementation](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026).
+[implementation](../../ARCHITECTURE.md#optional-candle-linking-on-fund-creation--4-december-2026).
 
 **T:** Final `mvn -o clean verify -Pdev` executed 353 tests: 351 passed,
 2 failures, 0 errors/skips. All candle/service, controller, owner, Coin persistence
@@ -868,3 +1076,44 @@ successful reactor compilation. No new tests were needed for declaration-only
 edits, and no tests were executed, as requested by the user. Existing chart tests
 remain prepared for the user's run. No application restart, database changes,
 commit or push.
+
+## Detailed completion review — 30 November 2026
+
+This review records the earlier mapper-stage snapshot at `ffe4653` plus the
+uncommitted upload bridge and field mapper, when 245 tests passed. **C** means
+source-verified; **T** means reproduced with synthetic fixtures. The follow-up
+implementation above supersedes the missing-fund creation, missing transaction
+FK, first-item routing, per-chunk commit, print-only transaction-writer and random
+upload-identity findings below. The 1 December file-only UI also supersedes the
+legacy-options/204 mismatch; no JSON receipt is required by the current UI.
+The same day's header-skip fix supersedes the header-as-data failure below;
+header validation and the other reader gaps remain open.
+The date/time follow-up replaces ISO-only parsing and permits no missing dates or
+times, based on the user's confirmed export format; other required-field gaps remain.
+The `PROCESSING` filter also supersedes the finding that every status is posted;
+other status eligibility and lifecycle rules remain unresolved.
+Transaction persistence and fresh-upload retry are now verified as described above.
+The table retains the original review scope; other gaps remain.
+
+| Priority / area | Evidence and required completion |
+|---|---|
+| Critical: truthful completion | **T:** the real job reports `COMPLETED` and step write count 1 for a mapped row with matching mocked account/fund, despite having no portfolio tables or transaction repository. Both current writers only print. Implement and verify actual writes before treating Batch completion/write counts as business success. |
+| Critical: reader contract | **T:** a normal 16-column export header is processed as data and fails mapping. Validate header names/order (including missing/duplicate/extra columns), then consume it. **C:** Spring Batch 6.0.3 defaults to UTF-8, zero skipped lines and `SimpleRecordSeparatorPolicy`; define/test BOM handling, multiline quoted fields, malformed quoting, comments and zero-data files. Current tests cover quoted commas/quotes on a single physical line. |
+| Critical: account selection | **C:** `CoinRecordProcessor.process` finds the first owner account matching only `clientId`; V12 permits the same client ID under different broker names. Bind selection to the intended broker/account and reject ambiguity. Decide whether a missing account is rejected or created. The creation branch currently calls `matchingAccount.get()` on an empty Optional and never emits its new broker object; there is no broker writer. |
+| Critical: fund identity | **C:** `OwnedFundRepository.findByIsin` restricts ownership but uses `LIMIT 1`, with no broker/folio/plan matching. Define a unique fund identity, reject ambiguity and handle missing/`N/A` ISIN without silently selecting an unrelated fund. Every transaction needs the resolved fund ID. |
+| Critical: parent persistence | **C:** no branch calls `setMutualFundId` on its transaction output. New fund and transaction outputs are independent objects; saving the parent first will not assign the child's FK automatically. Persist the related outputs with explicit generated-key propagation and the same transaction. The launcher must register an owner-bound transaction repository. Keep SQL in `trade-repository`. |
+| Critical: repeated new parents | **I from the chunk/processor design:** multiple rows for one new fund in a chunk can each produce a new fund before any writer runs. Add transactional resolve-or-create semantics and a database uniqueness/concurrency strategy consistent with the chosen identity. An in-memory lookup alone does not protect concurrent processes. |
+| Critical: posting eligibility | **C:** the processor creates transaction output for every status, calls `TransactionType.valueOf` directly and combines date/time without null checks. The mapper deliberately preserves labels and missing typed values. Add explicit required-field, allowed-mode/status, date and decimal validation. Domain/DTO Bean Validation annotations are not invoked by this batch step. Existing portfolio summaries count stored transactions irrespective of status; incomplete orders must follow an approved posting policy. |
+| Critical: error privacy | **T:** malformed typed data is wrapped by `FlatFileItemReader` in `FlatFileParseException` containing the entire CSV row; the row appears in the Batch failure chain and logs despite safe mapper/HTTP messages. Sanitize at the reader/batch boundary before logging. The diagnostic run's JDBC exit message was truncated, so full-row metadata persistence was not established. Remove per-client/source-value logging in the processor as well. |
+| Required: database limits | **C:** amount is `numeric(18,2)`, units/NAV are `numeric(21,6)`, and destination columns have nullability/length rules. The mapper retains arbitrary decimal precision and blank typed values as null; validate scale/range/required values before writing and define explicit rounding, if any. Parsing does not authorize a record for posting. |
+| Required: duplicate/lifecycle behavior | **C:** every upload gets a new UUID; no active repository implements file replay, order identity, conflicting snapshots or `PROCESSING` to `COMPLETE` upserts. Implement database-backed identity and conflict handling before enabling retries. The retained `coin_order_identity` references `mutual_fund_order`; decide whether to restore that order/audit path or introduce a reviewed alternative. Do not restore the row/period tables removed by V15. |
+| Required: failure boundary/restart | **C:** the step uses chunks of 100. **I once writes exist:** an error after earlier committed chunks can leave a partial import. Choose documented chunk commits with replay-safe continuation, or a reviewed whole-file atomic design; validation before writing alone cannot undo a later database failure. Source files are currently deleted even after failure, and there is no restart API. Decide between retained-source restart and idempotent re-upload. |
+| Required: API/UI agreement | **C:** `CoinUploadForm` sends account/date-format/posting-policy/fund-override options that the endpoint ignores, and dereferences a JSON result after the endpoint returns 204 (`api.js` converts it to null). Agree one contract, enforce or reject supplied options, and return a receipt with actual inserted/updated/unchanged/rejected counts. Map input errors to chosen 4xx responses with record/field codes; current failed jobs become generic 500. `CoinCompletionListener` is still empty. |
+| Operational follow-up | **C:** one semaphore serializes all users within a REST process; it is not a distributed import lock. The current request waits synchronously. Benchmark realistic files and choose timeout/concurrency limits. Async execution, if required, needs durable file/context lifecycle and an owner-authorized status endpoint, not just an executor replacement. Coin CLI remains optional separate work; REST does not require it. |
+
+The original duplicate-parent and partial-commit scenarios above were inferred
+risks at the mapper-stage snapshot. Immediate transactional fund creation and whole-file transactions
+now address repeated rows in one file and partial commits; cross-process creation
+uniqueness remains unresolved; actual persistence now has rollback tests. The three **T** diagnostics ran only in an isolated temporary
+copy; [verification](#coin-field-mapper-and-detailed-review--30-november-2026)
+records their scope and logs.

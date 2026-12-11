@@ -1,10 +1,85 @@
 # Data model and schema evidence
 
-Source baseline: `719606a`, reconciled 16 November 2026. The historical intended schema is
-**V1–V15**; V16 retirement, V17 shared candles, V18 identity and V19/V20 benchmark references are described below; running databases were not inspected in this task. The retained catalog
-snapshot below is dated **7 October 2026** and covers V1–V13-era structures.
-[Migration guidance](../../trade-repository/src/main/resources/db/migration/README.md)
+Current intended schema: **V1–V21**, reconciled on 11 December 2026 at `7e7d079`
+plus the uncommitted Coin file lifecycle implementation. Migration/test evidence
+is distinct from an application database deployment. The retained catalog snapshot
+below is dated **7 October 2026** and covers V1–V13-era structures.
+
+[Migration guidance](#migration-operations)
 owns deployment procedure; [Contracts](CONTRACTS_AND_UI.md) owns request/response shapes.
+
+Navigate to the [migration ledger](#migration-ledger), [column dictionary](#column-dictionary),
+[historical catalog comparison](#live-schema-comparison) or
+[migration operations](#migration-operations).
+
+<a id="coin-upload-history-schema-proposal"></a>
+<a id="coin-upload-history-schema"></a>
+
+## Coin upload history schema — 11 December 2026
+
+**Implemented in the working tree, not applied to an application database.**
+[V21](../../trade-repository/src/main/resources/db/migration/V21__coin_upload_file_history.sql)
+adds exactly one history table, `coin_upload_file_dtls`. There is no
+`coin_upload_row` or deduplication identity table. See the
+[Coin lifecycle](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload).
+
+| Column(s) | PostgreSQL type / meaning |
+|---|---|
+| `upload_id` | BIGINT generated identity primary key; one filename generation |
+| `owner_user_id` | Required BIGINT FK to users; authenticated owner |
+| `original_filename` | Required VARCHAR(255), normalized basename |
+| `previous_upload_id` | Nullable self FK; cancelled predecessor on reload |
+| `content_sha256` | VARCHAR(64), latest attempt content hash; nullable for legacy metadata |
+| `attempt_number` | Positive BIGINT, initially 1; increments on confirmed failed retry, guards late bookkeeping |
+| `status` | VARCHAR(32) constrained to RESERVED, RUNNING, COMPLETED, FAILED, RECOVERY_REQUIRED, CANCELLED_BY_USER, LEGACY |
+| `created_at`, `last_attempt_at` | Required TIMESTAMPTZ, initial/current attempt times |
+| `completed_at`, `cancelled_at` | Nullable TIMESTAMPTZ |
+| `cancelled_by_user_id` | Nullable users FK; recorded with file cancellation |
+| `total_rows`, `posted_rows`, `processing_rows`, `duplicate_rows` | Nullable BIGINT until successful completion; original immutable disposition counts |
+| `batch_job_instance_id`, `latest_job_execution_id` | Nullable BIGINT diagnostics; application/file status is distinct from Batch status |
+| `row_details` | Nullable JSONB until successful completion; immutable versioned source snapshot/outcome document |
+
+The partial unique index on `(owner_user_id, original_filename)` applies to every
+noncancelled generation, including failed/uncertain/legacy records. Separate indexes
+support owner/time paging, transaction provenance and active order lookups.
+SQL requires completed/cancelled records to have completion time, total count and
+a document; cancellation requires file time/actor. SQL count checks do not make all
+nullable disposition columns independently NOT NULL. Repository finalization
+validates complete counts, ordinals, outcomes, ownership/reference integrity and
+creator-file provenance before committing.
+
+`mutual_fund_txn.source_upload_id` is a nullable FK to the file. Existing/manual
+transactions remain null. Trusted import code assigns provenance at insertion;
+ordinary imported-row update/delete is blocked. Undo changes `status` to
+`CANCELLED_BY_USER` on all transactions created by that file, in the same transaction
+as the file cancellation. It does not change snapshots or transfer ownership through
+duplicate references. Historical records are retained, with no cascading history delete.
+
+`row_details` is `{ "version": 1, "rows": [...] }`. Each source entry contains:
+
+- `rowNumber`: positive data-row ordinal, excluding the header.
+- `source`: all 16 mapped CSV fields; source IDs/decimals are strings, preserving
+  leading zeroes and precision; null/empty text remain distinct. This is not raw CSV bytes.
+- `outcome`: POSTED, IGNORED_PROCESSING or DUPLICATE_SKIPPED.
+- `transactionId`: nullable decimal string; required for posted/duplicate outcomes.
+- `duplicateOfRowNumber`: nullable first accepted row ordinal for same-file duplicates.
+
+There is no stored row cancellation state. Row responses add the referenced
+transaction's current status through an owner-checked join; the UI obtains parent
+file status from the file detail endpoint. JSON references are not foreign keys,
+so finalization validates them before committing. File lists select no JSON, and
+row queries filter/page using PostgreSQL `jsonb_array_elements` with ordinality.
+The document is written once at EOF, not incrementally. Failed attempts retain only
+the reserved header and diagnostics, with no claimed complete source document.
+
+V21 preserves old completed owner/filename Batch metadata as LEGACY reservations
+and uncertain executions as RECOVERY_REQUIRED. No transaction provenance is guessed.
+Stop old Coin writers, review actual schema/legacy metadata and reserved-status usage,
+apply V21 explicitly, then start the updated application. Applied V1–V20 migrations
+and automatic migration settings were not changed. Tests use selected migration
+chains on disposable PostgreSQL, not a production schema adoption or full V1 install.
+Default 10 MiB capacity measurements and limits are in
+[Verification](VERIFICATION.md#coin-file-history-verification).
 
 ## Shared Upstox historical candles — 3 December 2026
 
@@ -75,7 +150,7 @@ mislabeling/data loss. Unlinked rows remain null; no API fetching occurs in SQL.
 Models/JDBC now map both references; manual and CSV creation populate both using
 exact India-local dates. Each benchmark can fail independently. The HTTP DTOs do
 not expose these fields. Owner-scoped date changes clear both stale links.
-[Backfill](../CANDLE_BACKFILL_RUNBOOK.md) fills missing links independently and
+[Backfill](../../DEPLOYMENT_ARCHITECTURE.md#historical-candle-backfill) fills missing links independently and
 preserves existing links. V20 must precede the updated application, with old
 writers stopped for the rename. No application database migration was performed.
 
@@ -142,17 +217,22 @@ migrations may have their own data transformations; V16's guard applies to V16 o
 
 ## Entity relationships and access
 
+Current intended relationships after V21 (not a live schema snapshot):
+
 ```mermaid
 erDiagram
   users o|--o{ mutual_fund_broker_account : owns_nullable
   mutual_fund_broker_account ||--o{ mutual_fund : contains
   mutual_fund ||--o{ mutual_fund_txn : posts
   mutual_fund ||--o{ mutual_fund_value : values
-  mutual_fund ||--o{ mutual_fund_order : records
-  mutual_fund_txn o|--o{ mutual_fund_order : same_fund_optional_link
-  users ||--o{ coin_import_file : imported_by
-  mutual_fund_broker_account ||--o{ coin_import_file : source_account
-  mutual_fund_order ||--o| coin_order_identity : identified_by
+  users ||--o{ coin_upload_file_dtls : uploads
+  users o|--o{ coin_upload_file_dtls : cancels
+  coin_upload_file_dtls o|--o{ coin_upload_file_dtls : previous_generation
+  coin_upload_file_dtls o|--o{ mutual_fund_txn : creates
+  upstox_historical_candle o|--o{ mutual_fund_txn : sensex_reference
+  upstox_historical_candle o|--o{ mutual_fund_txn : nifty50_reference
+  upstox_historical_candle o|--o{ mutual_fund_value : sensex_reference
+  upstox_historical_candle o|--o{ mutual_fund_value : nifty50_reference
   users ||--o| user_details : profile
   users ||--o{ user_roles : assigned
   roles ||--o{ user_roles : grants
@@ -166,9 +246,23 @@ erDiagram
   batch_step_execution ||--o| batch_step_execution_context : context
 ```
 
-All drawn relationships are SQL FKs in migrations; cardinalities describe permitted schema states, not mandatory application completeness. Users may lack details/roles in externally modified data even though registration creates both. Orders allow many orders to reference one transaction; the composite FK enforces the same fund. No auto-reconciliation or one-order/one-fill constraint exists. Funds have one optional folio each, not a separate folio entity. No relationship joins trade-record ISIN to fund ISIN, ledger to broker/user, or vector/chat tables to users. `trade_records`, `ledger_records`, unused `ledger_balances`, `recovery_rate_limit`, `spring_ai_chat_memory` and `vector_store` are standalone relative to this ERD. [V3__application_schema.sql](../../trade-repository/src/main/resources/db/migration/V3__application_schema.sql), [V5__create_app_user.sql](../../trade-repository/src/main/resources/db/migration/V5__create_app_user.sql), [V6__portfolio_ownership.sql](../../trade-repository/src/main/resources/db/migration/V6__portfolio_ownership.sql), [V7__password_recovery.sql](../../trade-repository/src/main/resources/db/migration/V7__password_recovery.sql), [V9__mutual_fund_orders.sql](../../trade-repository/src/main/resources/db/migration/V9__mutual_fund_orders.sql)
+Relationships are SQL FKs; cardinalities describe permitted schema states. Source
+outcome entries are embedded JSONB, not entities with relational FKs. Completion
+validates their referenced transactions. Manual/older transactions may have no upload
+provenance. Shared candles have no user/account owner; funds have one optional folio.
+V16 retires the old order/import identity tables; their dictionaries below are historical.
 
-Portfolio FKs use default NO ACTION deletion/update behavior: a broker with funds, fund with children, user with owned brokers, or transaction referenced by orders cannot simply be deleted. There is no soft-delete flag, cascading portfolio API operation or transfer-user API. User details, user-role rows, recovery answers/challenges/tokens cascade when their referenced user is deleted; user-role mappings also cascade with role deletion. There is no user/role delete API. Batch metadata FKs have no cascade; the parameter table has no primary key. No database row-level security is specified by migrations; REST ownership is SQL predicates in the application.
+No relationship joins trade ISIN to fund ISIN or ledger to broker/user. Trade/ledger
+records, the mapped `ledger_balances` table, recovery rate limits and the unused
+vector store remain outside this ERD. Chat memory is retired by V16.
+
+Portfolio and provenance FKs use default NO ACTION behavior, protecting referenced
+parents/history. File undo retains records and changes cancellation status; it is
+not a general cascading-delete API. User details/roles and recovery records retain
+their documented cascade rules, with no user/role delete API. Batch FKs have no
+cascade; its parameter table has no primary key. Migrations define no database
+row-level security: REST ownership is enforced through application SQL predicates.
+See the migration ledger for the authoritative DDL.
 
 ## Migration ledger
 
@@ -194,8 +288,9 @@ Portfolio FKs use default NO ACTION deletion/update behavior: a broker with fund
 | [V18](../../trade-repository/src/main/resources/db/migration/V18__upstox_historical_candle_id.sql) | Generated candle_id primary key | Retains the instrument/unit/interval/time unique key |
 | [V19](../../trade-repository/src/main/resources/db/migration/V19__mutual_fund_candle_references.sql) | Original nullable candle_id references on transactions and valuations | Superseded by V20; applied migration remains immutable |
 | [V20](../../trade-repository/src/main/resources/db/migration/V20__separate_benchmark_candle_references.sql) | Separate SENSEX/Nifty 50 references on transactions and valuations | Retains/moves existing known benchmark links; rejects other instruments; requires V19 |
+| [V21](../../trade-repository/src/main/resources/db/migration/V21__coin_upload_file_history.sql) | One Coin file-history table, JSONB source details, transaction provenance, active indexes and legacy filename reservations | Explicit rollout with old writers stopped; no historical transaction linkage or row table |
 
-Migration execution evidence is dated in [Verification](VERIFICATION.md). Current tests cover selected migration paths; they do not establish a complete V1–V15 installation. Applied migrations remain immutable.
+Migration execution evidence is dated in [Verification](VERIFICATION.md). Current tests cover selected migration paths; they do not establish a complete fresh V1–V21 installation. Applied migrations remain immutable.
 
 ## Value provenance and normalization
 
@@ -204,9 +299,9 @@ Migration execution evidence is dated in [Verification](VERIFICATION.md). Curren
 | Broker name/account ID | UI/manual API → varchar → owner CRUD/fund labels/portfolio | No Bean Validation on broker body. Missing/null fails SQL NN; empty or spaces can persist. IDs remain String so leading zeros survive. V12 uniqueness uses exact stored text. |
 | Fund name/parent | UI/manual API → required name/owned broker FK → CRUD/analytics | API name NotBlank; UI trims name. Parent positive and must be visible to owner. Not a globally unique scheme/security identifier. |
 | Fund ISIN/plan/folio | Optional source facts → nullable TEXT → fund forms/table | Create missing/null/`""` → SQL NULL. Update missing/null preserves old field; `""` clears to SQL NULL. Spaces are preserved in SQL; UI trims ISIN, not plan/folio. N/A is literal valid text. |
-| Completed txn numeric/direction/date | UI/API → BigDecimal/BUY-or-SELL/date at midnight → summaries/holdings/returns | Amount/units/avgPrice required and >=0 at HTTP boundary. Omitted and explicit null both invalid; zero is legal. Direction missing/null/lowercase/arbitrary invalid JSON enum. No amount=units×price or oversell validation. |
-| Txn metadata | Optional status/reference/remarks/tag → TEXT → DTO/details | Create missing/null → NULL, empty preserved. Update missing/null preserves; empty stored verbatim (cannot clear to SQL NULL through this PUT). No trimming/case/status vocabulary/JSON parsing. IDs may repeat across transactions, include leading zeros or N/A. |
-| Order fields | Retained SQL schema only; Java order model/repositories were removed | No current order API, persistence adapter or lifecycle handling. SQL still permits nullable source facts and optional same-fund transaction links. |
+| Transaction numeric/direction/date | Manual UI/API → BigDecimal/BUY-or-SELL/calendar date at midnight; Coin → parsed trade date plus order time → active summaries/holdings/returns | HTTP numbers required and >=0; zero is legal. Coin validates representability before insertion. No amount=units×price or oversell validation. CANCELLED_BY_USER rows are retained but excluded from active calculations. |
+| Txn metadata | Optional status/reference/remarks/tag → TEXT → DTO/details | Create missing/null → NULL, empty preserved. Update missing/null preserves; empty stored verbatim (cannot clear to SQL NULL through this PUT). Ordinary metadata has no general trimming/case/JSON normalization; CANCELLED_BY_USER is reserved for file undo. Manual IDs may repeat. Coin requires a usable exact order ID and applies active account/order duplicate/conflict checks. |
+| Historical order fields | V9–V15 SQL only, retired by V16; Java order model/repositories removed | The historical dictionary below preserves old schema evidence, not a current order API or lifecycle. |
 | Valuation | Manual UI/API → total amount/date → management and analytics snapshots | Both required; amount >=0 through API. No unique fund/day or NAV-derived calculation. Missing snapshot is different from recorded zero. |
 | User/profile | Registration + profile UI/API → users/details → safe profile/session | Registration constraints differ from profile normalization. Profile optional basics null/omitted/blank → NULL; nonblank strip. Hint absent/null pair preserves; supplying one without the other invalid. Unknown profile properties/query params rejected. Email not stripped by profile service. |
 | Recovery answer | Three user answers → NFKC + strip + lowercase + SHA-256 + BCrypt → answer checks only | Three unique question IDs needed; answers NotBlank/max256. Hashes never JSON responses. Separate single profile hint hashes exact raw text via SHA-256 + BCrypt. |
@@ -215,15 +310,15 @@ Migration execution evidence is dated in [Verification](VERIFICATION.md). Curren
 
 Evidence: [OwnedFundRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/OwnedFundRepository.java), [OwnedTxnRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/OwnedTxnRepository.java), [MutualFundTxnDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundTxnDto.java), [MutualFundValueDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundValueDto.java), [UserProfileService.java](../../trade-rest/src/main/java/com/trading/profile/UserProfileService.java), [PasswordRecoveryService.java](../../trade-rest/src/main/java/com/trading/recovery/PasswordRecoveryService.java), [TradeFieldSetMapper.java](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/kite/batch/reader/mapper/TradeFieldSetMapper.java), [LedgerRecordFieldSetMapper.java](../../trade-batch-parent/trade-batch-core/src/main/java/com/trading/kite/batch/reader/mapper/LedgerRecordFieldSetMapper.java), [MutualFunds.jsx](../../trade-ui/src/components/MutualFunds.jsx), [MutualFundTransactions.jsx](../../trade-ui/src/components/MutualFundTransactions.jsx).
 
-Dates: persistence portfolio/trade audit columns are `TIMESTAMP WITHOUT TIME ZONE` and Java `LocalDateTime`; order day/time remain separate SQL date/time columns, with no active order Java model or inferred zone. HTTP txn/value DTOs accept strict English `dd-MMM-uuuu`, ISO date or ISO timestamp, retain its calendar date and store midnight; supplied offset is not converted to another zone. Read responses use `DD-Mon-YYYY`; analytics value history returns the model's ISO local timestamp instead. User/recovery SQL uses timestamptz, with recovery expiry passed as `Instant`/`Timestamp.from`; profile/user audit timestamps are not exposed by safe models. [MutualFundTxnDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundTxnDto.java), [MutualFundValueDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundValueDto.java), [JdbcPasswordRecoveryRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcPasswordRecoveryRepository.java), [date.js](../../trade-ui/src/utils/date.js)
+Dates: persistence portfolio/trade audit columns are `TIMESTAMP WITHOUT TIME ZONE` and Java `LocalDateTime`; the retired order schema used separate SQL day/time columns. Coin combines parsed trade date and ordered time without inferring a zone; file audit times use TIMESTAMPTZ. HTTP txn/value DTOs accept strict English `dd-MMM-uuuu`, ISO date or ISO timestamp, retain its calendar date and store midnight; supplied offset is not converted to another zone. Read responses use `DD-Mon-YYYY`; analytics value history returns the model's ISO local timestamp instead. User/recovery SQL uses timestamptz, with recovery expiry passed as `Instant`/`Timestamp.from`; profile/user audit timestamps are not exposed by safe models. [MutualFundTxnDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundTxnDto.java), [MutualFundValueDto.java](../../trade-rest/src/main/java/com/trading/dto/MutualFundValueDto.java), [JdbcPasswordRecoveryRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcPasswordRecoveryRepository.java), [date.js](../../trade-ui/src/utils/date.js)
 
-Precision: monetary txn/order/value amounts numeric(18,2), units and NAV numeric(21,6), raw trade/ledger values numeric(15,6). BigDecimal passes directly to SQL; there is no explicit common rounding policy before persistence, so the database coerces to declared scale or rejects overflow. Analytics percentages explicitly use HALF_UP to scale6; JavaScript Number arithmetic and locale formatting are not exact decimal storage. Numeric JSON is unquoted; Long IDs can exceed browser safe integer precision in principle. UI displays often round without changing stored values, but transaction input step .001 prevents normal six-place input. Source values beyond six fractional places are not losslessly supported. [JdbcAnalyticsRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcAnalyticsRepository.java), [MutualFundTransactions.jsx](../../trade-ui/src/components/MutualFundTransactions.jsx), [advancedReturnMetrics.js](../../trade-ui/src/components/advancedReturnMetrics.js)
+Precision: monetary txn/order/value amounts numeric(18,2), units and NAV numeric(21,6), raw trade/ledger values numeric(15,6). Manual BigDecimal inputs have no common pre-persistence rounding policy; SQL coerces scale or rejects overflow. Coin rejects accepted-row values that cannot fit amount(18,2) or units/NAV(21,6) without rounding. Analytics percentages explicitly use HALF_UP to scale6; JavaScript Number arithmetic and locale formatting are not exact decimal storage. Ordinary DTO numeric JSON is unquoted, so Long IDs can exceed browser safe integer precision in principle. File source snapshots use strings for IDs/decimals and row-history transaction references are strings. UI displays often round without changing stored values, but transaction input step .001 prevents normal six-place input. Source values beyond six fractional places are not losslessly supported. [JdbcAnalyticsRepository.java](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcAnalyticsRepository.java), [MutualFundTransactions.jsx](../../trade-ui/src/components/MutualFundTransactions.jsx), [advancedReturnMetrics.js](../../trade-ui/src/components/advancedReturnMetrics.js)
 
-Audit defaults are insertion defaults, not update triggers. JDBC portfolio updates explicitly set update_date; ignored client audit fields cannot rewrite stored creation time. Valuations have **no create/update audit columns**. Raw trade constructor assigns createdAt; ledger processor assigns createDateTime. No audit actor/action trail exists. **R, 7 October only:** neither inspected database had public-schema triggers; no current catalog check was made.
+Audit defaults are insertion defaults, not update triggers. JDBC portfolio updates explicitly set update_date; ignored client audit fields cannot rewrite stored creation time. Valuations have **no create/update audit columns**. Raw trade constructor assigns createdAt; ledger processor assigns createDateTime. Coin file history retains source outcomes and cancellation actor/time; there is no general actor/action audit trail for all CRUD. **R, 7 October only:** neither inspected database had public-schema triggers; no current catalog check was made.
 
 ## Column dictionary
 
-`NN` = NOT NULL; `NULL` = nullable; blank default means none. JSON names are exact source bean/record property names where exposed. “internal” means no current public JSON contract; Batch/AI columns have no first-party mapped Java DTO. Keys/checks and explicit non-PK indexes follow the tables. This is the intended migration-defined layout. Historical catalog differences are isolated in the dated comparison below; current source mappings were reconciled on 16 November.
+`NN` = NOT NULL; `NULL` = nullable; blank default means none. JSON names are exact source bean/record property names where exposed. “internal” means no current public JSON contract; Batch/AI columns have no first-party mapped Java DTO. Keys/checks and explicit non-PK indexes follow the tables. This is the intended migration-defined layout. Historical catalog differences are isolated in the dated comparison below; current Coin/provenance mappings were reconciled on 11 December; retired order/import dictionaries are explicitly historical.
 
 ### `mutual_fund_broker_account`
 
@@ -266,6 +361,7 @@ Schema: [V3__application_schema.sql](../../trade-repository/src/main/resources/d
 | `sensex_candle_id` | bigint | NULL; FK to candle_id, renamed by V20 | Long sensexCandleId | Not in transaction/value DTOs |
 | `nifty50_candle_id` | bigint | NULL; FK to candle_id, V20 | Long nifty50CandleId | Not in transaction/value DTOs |
 | `mutual_fund_txn_id` | bigint | NN; identity ALWAYS | Long mutualFundTxnId | `mutualFundTxnId`: number |
+| `source_upload_id` | bigint | NULL; FK to coin_upload_file_dtls(upload_id), V21 | Long sourceUploadId | `sourceUploadId`: read-only number/null |
 | `mutual_fund_id` | bigint | NN | Long mutualFundId | `mutualFundId`: number |
 | `amount` | numeric(18,2) | NN | BigDecimal amount | `amount`: number |
 | `create_date` | timestamp without time zone | NN; default CURRENT_TIMESTAMP | LocalDateTime createDate | `createDate`: string ISO date/time |
@@ -298,6 +394,9 @@ Schema: [V3__application_schema.sql](../../trade-repository/src/main/resources/d
 Keys/checks: `FOREIGN KEY (mutual_fund_id) REFERENCES mutual_fund(mutual_fund_id)`; `PRIMARY KEY (val_id)`.
 
 ### `mutual_fund_order`
+
+**Historical V9–V15 dictionary; this table is retired by V16.** No current order
+model, repository or API consumes it.
 
 Schema: [V9__mutual_fund_orders.sql](../../trade-repository/src/main/resources/db/migration/V9__mutual_fund_orders.sql), [V10__move_folio_to_mutual_fund.sql](../../trade-repository/src/main/resources/db/migration/V10__move_folio_to_mutual_fund.sql), [V11__move_order_metadata_to_transactions.sql](../../trade-repository/src/main/resources/db/migration/V11__move_order_metadata_to_transactions.sql). The Java model/repositories were removed; this table remains in SQL only.
 
@@ -491,7 +590,8 @@ Keys/checks: `PRIMARY KEY (bucket_key)`.
 
 ### Retained Coin tables after V15
 
-These tables have no active import repository in this checkpoint. Exact DDL is in
+**Historical V14/V15 layout, retired by V16.** These are not the current
+`coin_upload_file_dtls` table. Exact old DDL is in
 [V14](../../trade-repository/src/main/resources/db/migration/V14__coin_order_history_import.sql)
 and [V15](../../trade-repository/src/main/resources/db/migration/V15__remove_coin_row_and_period_tracking.sql).
 
@@ -508,7 +608,7 @@ and [V15](../../trade-repository/src/main/resources/db/migration/V15__remove_coi
 | Order/fund links | Non-null BIGINT `mutual_fund_id` FK and unique `mutual_fund_order_id` FK |
 | Snapshot/status | TEXT `source_status`; TEXT[] `source_fields`, exactly 16 non-null values; TIMESTAMPTZ creation/update defaults |
 
-V15 copies source fields in the [documented CSV order](../../coin-order-schema.md),
+V15 copies source fields in the [documented CSV order](../COIN_BATCH_RUNBOOK.md#source-fields-and-schema),
 backfills file counters and rejects gaps that cannot be represented by a sequential
 checkpoint. It then drops `latest_row_id`, `coin_import_row`,
 `coin_import_file_fund` and `coin_import_period`. Old import workers require these
@@ -519,17 +619,22 @@ Schema constraints and counters alone do not provide current replay/restart beha
 
 | Tables | Authoritative DDL / current use |
 |---|---|
-| `batch_job_instance`, `batch_job_execution`, `batch_job_execution_params`, `batch_step_execution`, `batch_job_execution_context`, `batch_step_execution_context` | [V2](../../trade-repository/src/main/resources/db/migration/V2__spring_batch_schema.sql); job/step IDs, status/timestamps, counts and serialized execution context; three BIGINT sequences; legacy runtime use is unverified |
-| `spring_ai_chat_memory`, `vector_store` | [V4](../../trade-repository/src/main/resources/db/migration/V4__spring_ai_schema.sql); no first-party application consumer; vector dimension/index fresh-install compatibility unresolved |
+| `batch_job_instance`, `batch_job_execution`, `batch_job_execution_params`, `batch_step_execution`, `batch_job_execution_context`, `batch_step_execution_context` | [V2](../../trade-repository/src/main/resources/db/migration/V2__spring_batch_schema.sql); job/step IDs, status/timestamps, counts and serialized execution context; three BIGINT sequences; Coin uses JDBC metadata with PostgreSQL integration coverage; standalone legacy CLI PostgreSQL/restart behavior remains unverified |
+| `vector_store` (chat memory retired by V16) | [V4](../../trade-repository/src/main/resources/db/migration/V4__spring_ai_schema.sql); no first-party application consumer; vector dimension/index fresh-install compatibility unresolved |
 | `flyway_schema_history` | Framework-owned operational metadata; no application model. Historical snapshot contains version/type/success only, not operator identities |
 
-Primary/unique constraints create their own indexes. Additional indexes cover
-owner/parent lookups (V6), recovery user/expiry (V7), lowercased email (V8), order
-links (V9), vector cosine search (V4), and retained Coin owner/account/status (V14).
-There is no fund ISIN/name/folio or valuation-day uniqueness. Transaction exchange
-IDs are nonunique; Coin identity uniqueness is separate and currently unused by code.
-SQL defines no general audit triggers. Java supplies legacy trade/ledger UUIDs;
-external account/order/folio strings have independent identity semantics.
+Primary/unique constraints create their own indexes. Active additional indexes
+cover owner/parent lookups (V6), recovery user/expiry (V7), lowercased email (V8),
+vector search (V4), candle identity/references (V17–V20), and Coin file paging,
+provenance and active order candidates (V21). V9 order and V14 importer indexes
+belong to the retired tables.
+
+There is no general fund ISIN/name/folio or valuation-day uniqueness. Transaction
+exchange IDs remain nonunique at the database level. Coin enforces active
+account/order matching with processor state, stored candidate checks and owner
+locks; manual/API creation does not share that complete protocol. SQL defines no
+general audit triggers. Legacy trade/ledger UUIDs and external account/order/folio
+strings have independent identity semantics.
 
 ## Live schema comparison
 
@@ -553,3 +658,125 @@ external account/order/folio strings have independent identity semantics.
 Different PK/FK names in adopted tables are visible in the snapshot; column names/types/nullability otherwise match the composed final business/auth/Batch/chat schema checked here. This is a catalog comparison, not a row-integrity/backfill/operational-privilege audit. Foreign keys do not show whether ownerless rows exist; no data was sampled. Existing dimensioned vector index does not prove fresh V4 works with an undimensioned vector. Extension availability in prod is an observable fresh-install dependency gap even though current application flows do not consume vector/chat tables.
 
 **U:** historical manual migration sequence, required reconciliation approach, actual broker duplicates/unassigned owners, database deployment privileges and fresh V1–V13 path. Those require a separate data/migration task; none was inferred from history or altered here.
+
+## Migration operations
+
+Reconciled on 11 December 2026 at `7e7d079` plus the pending feature. The shared module packages **V1–V21**
+under `classpath:db/migration`. [Data model](DATA_MODEL.md)
+owns the migration ledger, column dictionary and dated catalog evidence.
+
+### Current startup behavior
+
+Flyway is disabled in REST, batch and MCP application configuration. Hibernate DDL
+is `none`; batch/MCP SQL and Batch schema initialization are disabled. REST's
+configured baseline version is **1**, not 4. The `flyway-baseline` profile enables
+baseline-on-migrate but does not itself enable Flyway or select a different version.
+
+A table's presence does not prove that its migrations ran. The read-only 7 October
+snapshot found baseline-1-only histories, missing V12 broker uniqueness and other
+schema differences. That snapshot is historical and must be refreshed before
+choosing a migration strategy; it does not authorize applying scripts manually.
+
+### Upgrade rules
+
+- Keep applied migrations immutable. Add `V<version>__<description>.sql` for new
+  changes; do not rewrite checksums or `flyway_schema_history` to conceal drift.
+- Reconcile the actual schema/history and extension availability before enabling
+  migration. Test the chosen upgrade against a disposable representative database.
+- Resolve data conflicts explicitly, with affected writers stopped where needed;
+  migrations must not silently merge owners, funds, folios or financial facts.
+
+| Migration | Important precondition or effect |
+|---|---|
+| V1–V4 | Extensions, Batch/business and AI tables; fresh full installation remains unverified, including vector dimension/index compatibility |
+| V5–V6 | Authentication/ROLE_USER and nullable broker ownership; no automatic ownership backfill |
+| V7–V8 | Recovery state and separate profile hint; case-insensitive email duplicates block the V8 unique index |
+| V9 | Orders, optional fund metadata and six-place transaction units/NAV; no automatic transaction posting |
+| V10 | Moves folio to fund; conflicting distinct folios abort |
+| V11 | Moves five metadata fields to linked transactions; unlinked metadata/conflicts abort; no transaction invention |
+| V12 | Exact `(broker_name, account_id, owner_user_id)` uniqueness; NULL owners remain distinct; existing duplicates abort |
+| V13 | Optional ISIN becomes TEXT; `N/A` allowed; no source normalization |
+| V14 | Coin audit/identity/row/period schema, requires `btree_gist`; retained unchanged |
+| V15 | Backfills identity snapshots/file counters, rejects noncontiguous progress, drops `coin_import_row`, `coin_import_file_fund`, `coin_import_period` |
+
+V15 leaves `coin_import_file`, `coin_order_identity` and the earlier order table.
+Their Java import/order repositories have been removed in the current rewrite.
+Stop old import workers before any V15 upgrade; they require the retired tables.
+The migration does not drop `btree_gist` or prove the replacement importer works.
+
+See [Coin schema notes](../COIN_BATCH_RUNBOOK.md#source-fields-and-schema) for field mapping and
+[Verification](VERIFICATION.md) for which
+upgrade checks ran historically versus the current checkpoint. No database change
+was performed by this documentation reconciliation.
+
+### V16 table retirement — 2 December 2026
+
+[V16__remove_unused_coin_order_and_chat_tables.sql](../../trade-repository/src/main/resources/db/migration/V16__remove_unused_coin_order_and_chat_tables.sql)
+removes empty retired Coin, order and chat-memory tables. The complete 23-table
+classification and evidence are in the [dated review](#table-retirement-review--2-december-2026).
+V1–V15 remain immutable. V16 requires reconciled history; it does not repair drift
+or authorize skipping V15. It locks candidates, refuses nonempty tables and uses
+RESTRICT instead of CASCADE. Historical data needs explicit archival/disposition
+before deployment. Flyway history, Batch metadata, the mapped `ledger_balances`
+table, all active application tables and extensions remain.
+
+### V17 shared Upstox candles — 3 December 2026
+
+[V17__upstox_historical_candles.sql](../../trade-repository/src/main/resources/db/migration/V17__upstox_historical_candles.sql) adds one
+shared market-data table with no user or account relationship. It stores the seven
+SDK candle array values plus instrument/unit/interval and the latest write time.
+The service now saves successful responses through a transactional JDBC upsert,
+so V17 must be applied before fetching nonempty responses. It does not enable
+Flyway, change V1–V16, or apply itself to a running database. Reconcile actual
+history before normal migration; do not skip preceding migrations or repair
+checksums to hide drift. See the [schema contract](#shared-upstox-historical-candles--3-december-2026).
+
+### V18 candle identity primary key — 4 December 2026
+
+[V18__upstox_historical_candle_id.sql](../../trade-repository/src/main/resources/db/migration/V18__upstox_historical_candle_id.sql)
+adds `candle_id BIGINT GENERATED ALWAYS AS IDENTITY`, populating existing rows, and
+replaces the composite primary key with a `candle_id` primary key. The original four
+columns remain unique under `uq_upstox_historical_candle_series_time`; existing
+JDBC ON CONFLICT updates preserve IDs. Sequence gaps are normal, including after
+conflicting inserts or rolled-back transactions. V17 remains unchanged.
+This migration has not been applied to an application database.
+
+### V19 nullable fund candle references — 4 December 2026
+
+[V19__mutual_fund_candle_references.sql](../../trade-repository/src/main/resources/db/migration/V19__mutual_fund_candle_references.sql)
+adds nullable BIGINT `candle_id` foreign keys and indexes to `mutual_fund_txn` and
+`mutual_fund_value`, referencing `upstox_historical_candle(candle_id)`. Requires
+V18. Existing rows and inserts that omit the column remain null. Multiple rows
+may reference the same candle. Default NO ACTION prevents deleting or changing a
+referenced candle key. The migration does not backfill. This was the original single-reference design;
+V20 supersedes it with separate SENSEX and Nifty 50 links. Current creation resolves
+both exact daily candles; missing enrichment leaves the affected reference NULL.
+Candle IDs remain outside the ordinary HTTP CRUD DTOs.
+The migration has not been applied to an application database by this task.
+
+
+### V20 separate benchmark references — 4 December 2026
+
+[V20__separate_benchmark_candle_references.sql](../../trade-repository/src/main/resources/db/migration/V20__separate_benchmark_candle_references.sql)
+renames each financial table's candle_id to sensex_candle_id, renames its existing
+FK/index, and adds nullable nifty50_candle_id with a separate FK/index. The shared
+candle table's primary key remains candle_id. Existing SENSEX links are retained;
+existing Nifty 50 links move to the new column. Other linked instruments cause a
+guarded failure before changes, requiring explicit reconciliation. V19 is unchanged.
+
+Deploy V20 before the new application and stop older writers that still use
+candle_id on financial tables. Application Flyway remains disabled; do not infer
+that packaging or starting the application applies V20. The dated verification covers an
+isolated V19-to-V20 upgrade on disposable PostgreSQL, not a fresh full installation
+or an application database migration. See the [schema contract](#separate-benchmark-references--4-december-2026).
+
+### V21 Coin file history — 11 December 2026
+
+[V21__coin_upload_file_history.sql](../../trade-repository/src/main/resources/db/migration/V21__coin_upload_file_history.sql)
+adds one history table, transaction provenance and indexes, then adopts available
+old filename metadata as legacy/uncertain reservations. See the complete
+[schema contract](#coin-upload-history-schema) and [rollout sequence](../../DEPLOYMENT_ARCHITECTURE.md#coin-file-history-rollout).
+No prior migration is rewritten; no source rows or transaction provenance are
+reconstructed. The current transaction row mappers require source_upload_id, so
+V21 is a prerequisite for ordinary transaction endpoints as well as Coin uploads.
+A successful datasource health check does not establish this schema requirement.

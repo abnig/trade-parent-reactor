@@ -91,6 +91,14 @@ final class OwnedFundRepository extends OwnedPortfolioJdbc implements MutualFund
 	}
 
 	@Override
+	public List<MutualFund> findByBrokerAccountIdAndIsin(Long brokerAccountId, String isin) {
+		return jdbc.query(
+				"SELECT * FROM mutual_fund WHERE broker_account_id = :parent AND isin = :isin AND " + scope()
+						+ " ORDER BY mutual_fund_id",
+				parameters().addValue("parent", brokerAccountId).addValue("isin", isin), this::mapRow);
+	}
+
+	@Override
 	public Optional<MutualFund> findByIsin(String isin) {
 		String sql = "SELECT * FROM mutual_fund WHERE isin = :isin AND " + scope() + " ORDER BY mutual_fund_id LIMIT 1";
 
