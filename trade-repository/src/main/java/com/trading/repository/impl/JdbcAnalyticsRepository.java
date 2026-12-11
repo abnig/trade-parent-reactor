@@ -104,7 +104,7 @@ public class JdbcAnalyticsRepository implements AnalyticsRepository {
                            MAX(t.txn_date) AS last_transaction_date
                     FROM mutual_fund_txn t
                     JOIN owned_funds f ON f.mutual_fund_id = t.mutual_fund_id
-                    WHERE (CAST(:toExclusive AS TIMESTAMP) IS NULL OR t.txn_date < :toExclusive)
+                    WHERE t.status IS DISTINCT FROM 'CANCELLED_BY_USER' AND (CAST(:toExclusive AS TIMESTAMP) IS NULL OR t.txn_date < :toExclusive)
                     GROUP BY t.mutual_fund_id
                 ), ranked_values AS (
                     SELECT v.mutual_fund_id, v.total_value, v.value_as_of_date,

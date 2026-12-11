@@ -33,7 +33,7 @@ public class CoinRecordMutualFundTxnWriter implements ItemWriter<MutualFundTxnOu
                 BenchmarkCandleIds references = candleIds.computeIfAbsent(date, candles::resolveCandleIds);
                 item.setSensexCandleId(references.getSensexCandleId());
                 item.setNifty50CandleId(references.getNifty50CandleId());
-                transactions.save(item);
+                item.setMutualFundTxnId(transactions.save(item).getMutualFundTxnId());
             }
 		} catch (RuntimeException failure) {
 			// Batch logs and persists failures; database exceptions can contain private rows.

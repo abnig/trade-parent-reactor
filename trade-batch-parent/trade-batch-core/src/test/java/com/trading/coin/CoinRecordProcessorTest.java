@@ -41,7 +41,9 @@ import com.trading.repository.MutualFundRepository;
 class CoinRecordProcessorTest {
     private final MutualFundBrokerAccountRepository brokers = mock(MutualFundBrokerAccountRepository.class);
     private final MutualFundRepository funds = mock(MutualFundRepository.class);
-    private final CoinRecordProcessor processor = new CoinRecordProcessor(brokers, funds);
+    private final com.trading.repository.MutualFundTxnRepository transactions = mock(com.trading.repository.MutualFundTxnRepository.class);
+    private final com.trading.coin.batch.CoinImportSession session = mock(com.trading.coin.batch.CoinImportSession.class);
+    private final CoinRecordProcessor processor = new CoinRecordProcessor(brokers, funds, transactions, session);
     private final CoinRecord record = record();
 
     CoinRecordProcessorTest() {
@@ -53,6 +55,50 @@ class CoinRecordProcessorTest {
         account.setId(10L);
         account.setAccountId("SYNTHETIC");
         when(brokers.findbyOwnerUserId(42L)).thenReturn(List.of(account));
+    }
+
+    @Test
+    void duplicateBeforeWriterFlushIsFilteredAndKeepsOriginalRowReference() {
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund(10L)));
+        MutualFundTxnOutbound first = (MutualFundTxnOutbound) processor.process(record).getFirst();
+        record.setAmount(new BigDecimal("10.0000"));
+        first.setAmount(new BigDecimal("10.00"));
+        assertThat(processor.process(record)).isNull();
+        verify(transactions).findActiveByAccountAndOrderId(10L, "002");
+        verify(session).record(2L, record, "DUPLICATE_SKIPPED", first, 1L);
+    }
+
+    @Test
+    void exactOldTransactionIsFilteredButChangedDetailsFail() {
+        when(funds.findByBrokerAccountIdAndIsin(10L, "TESTISIN")).thenReturn(List.of(fund(10L)));
+        MutualFundTxnOutbound old = (MutualFundTxnOutbound) processor.process(record).getFirst();
+        old.setMutualFundTxnId(700L);
+        StepExecution step = mock(StepExecution.class);
+        when(step.getJobParameters()).thenReturn(new JobParametersBuilder().addLong("LOGGED_IN_USER", 42L).toJobParameters());
+        processor.beforeStep(step);
+        when(transactions.findActiveByAccountAndOrderId(10L, "002")).thenReturn(List.of(old));
+        assertThat(processor.process(record)).isNull();
+        verify(session).record(1L, record, "DUPLICATE_SKIPPED", old, null);
+        record.setRemarks("changed details");
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("ORDER_DETAILS_CONFLICT");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "N/A", " 002", "002 "})
+    void unusableOrderIdentityFailsBeforeFundCreation(String orderId) {
+        record.setExchangeOrderId(orderId);
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("INCOMPLETE_ORDER_IDENTITY");
+        verifyNoInteractions(funds, transactions);
+    }
+
+    @Test
+    void rejectsValuesThatDatabaseWouldRoundAndReservedCancellationStatus() {
+        record.setAmount(new BigDecimal("10.001"));
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("INVALID_TRANSACTION_PRECISION");
+        record.setStatus("CANCELLED_BY_USER");
+        assertThatThrownBy(() -> processor.process(record)).hasMessage("RESERVED_TRANSACTION_STATUS");
+        verifyNoInteractions(funds, transactions);
     }
 
     @Test
@@ -264,6 +310,7 @@ class CoinRecordProcessorTest {
         assertThat(fund.getPlan()).isEqualTo(plan);
         fund.setPlan("Direct");
         record.setPlan(plan);
+        record.setExchangeOrderId("different-order");
         assertLinkedFund(99L);
         assertThat(fund.getPlan()).isEqualTo("Direct");
         verify(funds, never()).save(any());

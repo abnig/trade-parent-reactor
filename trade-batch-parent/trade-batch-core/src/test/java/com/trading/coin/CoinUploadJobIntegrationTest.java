@@ -57,6 +57,7 @@ class CoinUploadJobIntegrationTest {
         EmbeddedDatabase source = database();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getBeanFactory().registerSingleton("dataSource", source);
+            context.getBeanFactory().registerSingleton("coinImportSession", mock(com.trading.coin.batch.CoinImportSession.class));
             context.register(CoinBatchConfiguration.class, ProcessingDoubles.class);
             context.refresh();
             JobRepository repository = context.getBean(JobRepository.class);
@@ -99,7 +100,10 @@ class CoinUploadJobIntegrationTest {
             when(factory.brokers(42L)).thenReturn(brokers);
             when(factory.funds(42L)).thenReturn(funds);
             when(factory.transactions(42L)).thenReturn(transactions);
-            CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY));
+            com.trading.repository.CoinUploadRepository uploads = mock(com.trading.repository.CoinUploadRepository.class);
+        when(uploads.reserve(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new com.trading.model.coin.CoinUploadAttempt(1L, 1L));
+        CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY), uploads);
             Path file = Files.writeString(directory.resolve("input.csv"), CSV);
             JobExecution first = launcher.runFile(file, 42L);
             Path retry = Files.writeString(directory.resolve("new-staged.csv"), CSV);
@@ -115,8 +119,8 @@ class CoinUploadJobIntegrationTest {
             assertThat(first.getJobParameters().getString("filename")).isEqualTo("input.csv");
             assertThat(second.getJobParameters().getString("inputFile")).isEqualTo(retry.toString());
             assertThat(first.getJobParameters().getIdentifyingParameters())
-                    .extracting(parameter -> parameter.name()).containsExactlyInAnyOrder("filename", "LOGGED_IN_USER");
-            assertThat(first.getJobParameters().getString("uploadId")).isNull();
+                    .extracting(parameter -> parameter.name()).containsExactlyInAnyOrder("filename", "LOGGED_IN_USER", "uploadId");
+            assertThat(first.getJobParameters().getLong("uploadId")).isEqualTo(1L);
             assertThat(new JdbcTemplate(source).queryForObject("SELECT COUNT(*) FROM batch_job_execution", Long.class))
                     .isEqualTo(2L);
             verify(brokers, org.mockito.Mockito.times(2)).findbyOwnerUserId(42L);
@@ -131,7 +135,10 @@ class CoinUploadJobIntegrationTest {
     void rejectsInvalidOwnerOrMissingFileBeforeOpeningAnImportContext() {
         DataSource source = mock(DataSource.class);
         UserPortfolioRepositoryFactory factory = mock(UserPortfolioRepositoryFactory.class);
-        CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY));
+        com.trading.repository.CoinUploadRepository uploads = mock(com.trading.repository.CoinUploadRepository.class);
+        when(uploads.reserve(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new com.trading.model.coin.CoinUploadAttempt(1L, 1L));
+        CoinTransactionUploadJobService launcher = new CoinTransactionUploadJobService(source, factory, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY), uploads);
         assertThatThrownBy(() -> launcher.runFile(directory, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> launcher.runFile(directory.resolve("missing.csv"), 42))
                 .isInstanceOf(IllegalArgumentException.class);

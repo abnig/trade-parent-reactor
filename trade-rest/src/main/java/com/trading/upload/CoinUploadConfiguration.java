@@ -12,8 +12,13 @@ import com.trading.repository.UserPortfolioRepositoryFactory;
 @Configuration(proxyBeanMethods = false)
 public class CoinUploadConfiguration {
     @Bean
+    com.trading.repository.CoinUploadRepository coinUploadRepository(DataSource dataSource) {
+        return new com.trading.repository.impl.JdbcCoinUploadRepository(dataSource);
+    }
+
+    @Bean
     CoinTransactionUploadJobService coinTransactionUploadJobService(
-            DataSource dataSource, UserPortfolioRepositoryFactory repositories, MutualFundCandleService candles) {
-        return new CoinTransactionUploadJobService(dataSource, repositories, candles);
+            DataSource dataSource, UserPortfolioRepositoryFactory repositories, MutualFundCandleService candles, com.trading.repository.CoinUploadRepository uploads) {
+        return new CoinTransactionUploadJobService(dataSource, repositories, candles, uploads);
     }
 }

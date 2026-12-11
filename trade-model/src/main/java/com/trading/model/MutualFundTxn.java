@@ -10,6 +10,10 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 public class MutualFundTxn {
+    private Long sourceUploadId;
+    public Long getSourceUploadId() { return sourceUploadId; }
+    public void setSourceUploadId(Long sourceUploadId) { this.sourceUploadId = sourceUploadId; }
+
     private Long sensexCandleId;
     private Long nifty50CandleId;
 

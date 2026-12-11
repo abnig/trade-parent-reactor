@@ -117,6 +117,14 @@ export const api = {
     remove: (id) => request(`/api/mutual-funds/${id}`, { method: 'DELETE' })
   },
 
+  coinUploads: {
+    all: paging => request(pagedUrl('/api/coin-uploads', paging)),
+    get: id => request(`/api/coin-uploads/${id}`),
+    rows: (id, { page = 0, size = 20, outcome } = {}) => request(queryUrl(`/api/coin-uploads/${id}/rows`, { page, size, outcome })),
+    transactions: (id, paging) => request(pagedUrl(`/api/coin-uploads/${id}/transactions`, paging)),
+    undo: id => request(`/api/coin-uploads/${id}/undo`, { method: 'POST' })
+  },
+
   transactions: {
     fundInvestments: () => request('/api/mutual-fund-txns/summary/by-fund'),
     all: (paging) => request(pagedUrl('/api/mutual-fund-txns', paging)),

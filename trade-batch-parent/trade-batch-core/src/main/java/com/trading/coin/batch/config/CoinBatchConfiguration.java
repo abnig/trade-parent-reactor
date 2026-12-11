@@ -1,6 +1,7 @@
 package com.trading.coin.batch.config;
 
 import javax.sql.DataSource;
+import com.trading.coin.batch.CoinImportSession;
 import com.trading.repository.market.MutualFundCandleService;
 
 import org.springframework.batch.core.configuration.annotation.EnableBatchProcessing;
@@ -78,8 +79,8 @@ public class CoinBatchConfiguration {
     @Bean
     @StepScope
     public CoinRecordProcessor coinRecordProcessor(MutualFundBrokerAccountRepository brokers,
-            MutualFundRepository funds) {
-        return new CoinRecordProcessor(brokers, funds);
+            MutualFundRepository funds, MutualFundTxnRepository transactions, CoinImportSession session) {
+        return new CoinRecordProcessor(brokers, funds, transactions, session);
     }
 
     @Bean
@@ -98,9 +99,9 @@ public class CoinBatchConfiguration {
     @Bean
     public Step coinTransactionUploadStep(JobRepository jobRepository,
             @Qualifier("coinTransactionManager") JdbcTransactionManager transactionManager,
-            CoinRecordFileItemReader reader, CoinRecordProcessor processor, CoinRecordWriter writer) {
+            CoinRecordFileItemReader reader, CoinRecordProcessor processor, CoinRecordWriter writer, CoinImportSession session) {
         return new StepBuilder("coin-transaction-upload-step", jobRepository)
-                .tasklet(new CoinFileImportTasklet(reader, processor, writer), transactionManager)
+                .tasklet(new CoinFileImportTasklet(reader, processor, writer, session), transactionManager)
                 .stream(reader).listener(reader).listener(processor).build();
     }
 

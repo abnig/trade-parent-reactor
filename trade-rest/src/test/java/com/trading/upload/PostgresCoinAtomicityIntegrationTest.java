@@ -85,6 +85,8 @@ class PostgresCoinAtomicityIntegrationTest {
             when(funds.findByBrokerAccountIdAndIsin(eq(10L), anyString())).thenAnswer(call ->
                     "MISSING".equals(call.getArgument(1)) ? List.of(unpersisted) : List.of(fund));
             beans.registerSingleton("funds", funds);
+            beans.registerSingleton("transactions", mock(com.trading.repository.MutualFundTxnRepository.class));
+            beans.registerSingleton("coinImportSession", mock(com.trading.coin.batch.CoinImportSession.class));
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();
             String header = "client_id,isin,scheme_name,plan,transaction_mode,settlement_id,trade_date,ordered_at,"

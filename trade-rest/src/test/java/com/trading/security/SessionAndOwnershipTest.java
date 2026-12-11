@@ -54,6 +54,7 @@ class SessionAndOwnershipTest {
         }
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN nifty50_candle_id BIGINT");
+        jdbc.execute("ALTER TABLE mutual_fund_txn ADD COLUMN source_upload_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN sensex_candle_id BIGINT");
         jdbc.execute("ALTER TABLE mutual_fund_value ADD COLUMN nifty50_candle_id BIGINT");
         jdbc.execute("""
@@ -223,6 +224,14 @@ class SessionAndOwnershipTest {
                     .param("password", username.equals("alice") ? "wrong" : PASSWORD), new MockHttpSession()))
                     .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message").value("Invalid username or password."));
         }
+    }
+
+    @Test void coinHistoryRequiresAuthenticationAndUndoRequiresCsrf() throws Exception {
+        mvc.perform(get("/api/coin-uploads")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/coin-uploads/1/rows")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/coin-uploads/1/undo")).andExpect(status().isUnauthorized());
+        MockHttpSession session = login("alice");
+        mvc.perform(post("/api/coin-uploads/1/undo").session(session)).andExpect(status().isForbidden());
     }
 
     @Test void csrfRequiredForLoginRegistrationAndAuthenticatedWrites() throws Exception {

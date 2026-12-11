@@ -2,6 +2,11 @@ package com.trading.coin.batch.processor;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import com.trading.model.MutualFundTxn;
+import com.trading.repository.MutualFundTxnRepository;
+import com.trading.coin.batch.CoinImportSession;
 import java.util.Objects;
 
 import org.jspecify.annotations.Nullable;
@@ -24,15 +29,26 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
     private Long loggedInUser;
     private final MutualFundBrokerAccountRepository brokers;
     private final MutualFundRepository funds;
+    private final MutualFundTxnRepository transactions;
+    private final CoinImportSession session;
+    private record OrderKey(Long accountId, String orderId) { }
+    private record Accepted(MutualFundTxn transaction, long rowNumber) { }
+    private final Map<OrderKey, Accepted> accepted = new HashMap<>();
+    private long rowNumber;
 
-    public CoinRecordProcessor(MutualFundBrokerAccountRepository brokers, MutualFundRepository funds) {
+    public CoinRecordProcessor(MutualFundBrokerAccountRepository brokers, MutualFundRepository funds, MutualFundTxnRepository transactions, CoinImportSession session) {
         this.brokers = brokers;
         this.funds = funds;
+        this.transactions = transactions;
+        this.session = session;
     }
 
     @Override
     public @Nullable List<BaseOutbound> process(CoinRecord item) {
+        long currentRow = ++rowNumber;
+        if ("CANCELLED_BY_USER".equals(item.getStatus())) throw new IllegalArgumentException("RESERVED_TRANSACTION_STATUS");
         if ("PROCESSING".equals(item.getStatus())) {
+            session.record(currentRow, item, "IGNORED_PROCESSING", null, null);
             return null;
         }
 
@@ -40,6 +56,10 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
                 || !usableIdentifier(item.getFolioNumber())) {
             throw new IllegalArgumentException("INCOMPLETE_FUND_IDENTITY");
         }
+        if (!usableIdentifier(item.getExchangeOrderId())) throw new IllegalArgumentException("INCOMPLETE_ORDER_IDENTITY");
+        CoinTransactionMatch.validatePrecision(item.getAmount(), 18, 2);
+        CoinTransactionMatch.validatePrecision(item.getUnits(), 21, 6);
+        CoinTransactionMatch.validatePrecision(item.getNav(), 21, 6);
         MutualFundBrokerAccount account = resolveAccount(item.getClientId());
         MutualFund fund = resolveFund(item, account);
         validateResolvedFund(fund, item, account);
@@ -56,6 +76,29 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
         transaction.setExchangeOrderId(item.getExchangeOrderId());
         transaction.setRemarks(item.getRemarks());
         transaction.setTag(item.getTag());
+        OrderKey key = new OrderKey(account.getId(), item.getExchangeOrderId());
+        Accepted pending = accepted.get(key);
+        if (pending != null) {
+            if (!CoinTransactionMatch.exact(pending.transaction(), transaction)) throw new IllegalArgumentException("ORDER_DETAILS_CONFLICT");
+            session.record(currentRow, item, "DUPLICATE_SKIPPED", pending.transaction(), pending.rowNumber());
+            return null;
+        }
+        List<MutualFundTxn> existing;
+        try {
+            existing = transactions.findActiveByAccountAndOrderId(account.getId(), item.getExchangeOrderId());
+        } catch (RuntimeException failure) {
+            throw CoinBatchFailure.sanitized("TRANSACTION_LOOKUP", failure);
+        }
+        if (!existing.isEmpty()) {
+            if (existing.stream().anyMatch(candidate -> !CoinTransactionMatch.exact(candidate, transaction)))
+                throw new IllegalArgumentException("ORDER_DETAILS_CONFLICT");
+            MutualFundTxn first = existing.stream().min(java.util.Comparator.comparing(MutualFundTxn::getMutualFundTxnId)).orElseThrow();
+            session.record(currentRow, item, "DUPLICATE_SKIPPED", first, null);
+            return null;
+        }
+        transaction.setSourceUploadId(session.uploadId());
+        accepted.put(key, new Accepted(transaction, currentRow));
+        session.record(currentRow, item, "POSTED", transaction, null);
         return List.of(transaction);
     }
 
@@ -129,6 +172,9 @@ public class CoinRecordProcessor implements ItemProcessor<CoinRecord, List<BaseO
 
     @Override
     public void beforeStep(StepExecution stepExecution) {
+        accepted.clear();
+        rowNumber = 0;
+        session.reset();
         loggedInUser = stepExecution.getJobParameters().getLong("LOGGED_IN_USER");
     }
 }

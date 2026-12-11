@@ -8,7 +8,14 @@ import com.trading.model.result.FundInvestmentSummary;
 
 public interface MutualFundTxnRepository {
 
-	// CREATE
+	/** Active candidates for one owner-resolved brokerage account and exact provider order ID. */
+    List<MutualFundTxn> findActiveByAccountAndOrderId(Long accountId, String orderId);
+
+    /** Audit reads include cancelled transactions, and only the file that created them. */
+    List<MutualFundTxn> findByUploadId(long uploadId, PageRequest page);
+    long countByUploadId(long uploadId);
+
+    // CREATE
 	MutualFundTxn save(MutualFundTxn txn);
 
 	// READ - Find all

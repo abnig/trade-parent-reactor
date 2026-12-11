@@ -61,7 +61,7 @@ public class ZerodhaTransactionUploadService {
             stagedFile = Files.createTempFile(stagingDirectory, "coin-", ".csv");
             copyBounded(file, stagedFile);
             JobExecution execution = jobService.runFile(stagedFile, filename, ownerUserId);
-            if (execution.getStatus() != BatchStatus.COMPLETED)
+            if (execution.getStatus() != BatchStatus.COMPLETED && !jobService.wasCommitted(execution, ownerUserId))
                 throw failure(HttpStatus.INTERNAL_SERVER_ERROR, "The Coin upload job did not complete.");
         } catch (CoinUploadConflictException exception) {
             throw failure(HttpStatus.CONFLICT, exception.getMessage());

@@ -87,7 +87,7 @@ class PostgresBenchmarkLinkingTest {
         }
         scripts.execute(source);
         org.flywaydb.core.Flyway.configure().dataSource(source).locations("classpath:db/migration")
-                .baselineOnMigrate(true).baselineVersion("19").target("20").load().migrate();
+                .baselineOnMigrate(true).baselineVersion("19").target("21").load().migrate();
         jdbc.update("INSERT INTO users(id, username, email, password) VALUES (42, 'synthetic', 'test@example.invalid', 'unused')");
         JdbcUserPortfolioRepositoryFactory repositories = new JdbcUserPortfolioRepositoryFactory(jdbc);
         MutualFundBrokerAccount account = new MutualFundBrokerAccount();

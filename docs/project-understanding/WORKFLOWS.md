@@ -1,7 +1,12 @@
 # Workflows and calculation rules
 
-Source baseline: `719606a`, 16 November 2026. HTTP shapes are defined in
+Current workflow source reconciled on 11 December 2026 at `7e7d079` plus the
+uncommitted Coin lifecycle feature; dated historical checks keep their scope. HTTP shapes are defined in
 [Contracts](CONTRACTS_AND_UI.md); dated test/runtime evidence is in [Verification](VERIFICATION.md).
+
+Read [account flows](#registration-session-and-authorization),
+[financial calculations](#financial-computations-and-provenance), [MCP contracts](#mcp-contracts-and-independent-runtime),
+[analytics views/backlog](#analytics-views-and-backlog) and [access gaps](#multi-user-access-and-gaps).
 
 ## Registration, session and authorization
 
@@ -75,25 +80,42 @@ Controllers validate inputs/owned parents, call owner-bound SQL, then reread whe
 needed. Parent validation, write and reread are not one common CRUD transaction.
 Missing/foreign targets are 404; invalid references/integrity failures are 400.
 Foreign filtered parents return empty/zero results. Database FKs prevent deleting
-parents with children or transactions still referenced by retained order rows.
+parents with children. V21 also retains transaction-to-upload provenance; V16
+retires the former order tables.
 There is no general optimistic locking or duplicate-submission key.
 
-Broker → fund → transaction/value records drive the portfolio. Status is descriptive
-and never excludes a transaction from calculations. There is no current order API,
-order repository or automatic lifecycle flow. As of 30 November, Coin upload stages
+Broker → fund → transaction/value records drive the portfolio. CANCELLED_BY_USER
+now excludes a transaction from active calculations; other status strings retain their existing descriptive behavior. There is no current order API,
+order repository or automatic provider-status transition flow. Coin upload stages
 the file and launches the synchronous Coin job with the session owner. Field mapping
-and whole-file transaction handling are implemented. Missing funds are rejected;
+and whole-file transaction handling are implemented. Genuinely missing funds are created from CSV facts after unambiguous owner/account/ISIN/folio resolution;
 class-based writer routing saves transactions through the owner-scoped JDBC
-repository. Completed owner/filename job instances cannot run again. Confirmed
-rolled-back files use fresh staging and restart the same instance from record one;
-the staged path is non-identifying. Transaction identity/posting/lifecycle rules
-remain unfinished. See the
+repository. Batch identity is owner, filename and stable upload ID. A completed
+generation cannot run again; file undo allows a new generation with the same name.
+Confirmed rolled-back files use fresh staging and restart the same instance from record one;
+the staged path is non-identifying. Processor account/order deduplication and file lifecycle are implemented; general
+provider status-transition policy remains unfinished. See the
 [Coin status guide](../COIN_BATCH_RUNBOOK.md).
 
 ## Financial computations and provenance
 
+The [11 December file lifecycle](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload)
+excludes `CANCELLED_BY_USER` transactions from normal lists/counts, summaries,
+SQL analytics and frontend cash-flow/return inputs. Explicit file history includes
+them. Both JDBC repositories preserve null-status transactions and funds with zero
+active transactions. Only transactions created by the undone file are cancelled;
+duplicate references do not transfer ownership. Independent `mutual_fund_value`
+snapshots and shared candle/master data remain unchanged. Imported transaction
+PUT/DELETE are blocked; the supported correction is whole-file undo and reload.
 
-Only `mutual_fund_txn` completed rows and `mutual_fund_value` snapshots contribute. Orders never contribute, transaction status never filters inclusion, metadata cannot substitute for units or amount. Currency display assumes INR; schema has no currency column/conversion. No distributions, tax/fees, corporate actions, NAV fetching or benchmark histories are inferred.
+
+Financial inputs are active `mutual_fund_txn` rows and independent
+`mutual_fund_value` snapshots. Active means status is distinct from
+`CANCELLED_BY_USER`, not a whitelist of completed statuses; null remains included.
+All transaction inputs in the calculations below follow that rule. Orders never
+contribute, and metadata cannot substitute for units or amount. Currency display
+assumes INR; the schema has no currency conversion. No distributions, tax/fees,
+corporate actions or missing benchmark histories are inferred.
 
 | Calculation / layer | Exact rule and missing-data handling |
 |---|---|
@@ -126,9 +148,9 @@ These implemented estimates are not tax cost basis or a claim of financial stand
 
 ## Batch processing
 
-The canonical [batch reference](../../trade-batch-parent/ARCHITECTURE.md) owns legacy CSV
+The canonical [batch reference](../../ARCHITECTURE.md#batch-processing) owns legacy CSV
 schemas, discovery, chunk/skip behavior, deletion flags and runner limitations.
-Coin scaffolding is documented in [Coin status](../COIN_BATCH_RUNBOOK.md).
+Coin transaction import and file lifecycle are documented in the [Coin guide](../COIN_BATCH_RUNBOOK.md).
 
 ## MCP contracts and independent runtime
 
@@ -140,7 +162,8 @@ filter chain. CORS permits credentialed wildcard-origin patterns; network bindin
 is its configured boundary. JPA/JDBC calls block; no per-query timeout/retry adapter
 is implemented. Following the 7 December shared-DB refactor, Boot configures Hikari
 and JDBC templates; pool overrides use `spring.datasource.hikari.*` instead of
-MCP-specific hard-coded limits. This refactor has not yet been built or run.
+MCP-specific hard-coded limits. The later 7 December clean build passed all 450 tests, including shared config
+checks; a packaged startup after this refactor remains unverified.
 
 | Entry point | Inputs/schema at Java boundary | Calls/SQL and returned data | Important semantics |
 |---|---|---|---|
@@ -166,3 +189,100 @@ registered four tools and one resource; a client MCP handshake and invocation
 were not exercised. See [verification](VERIFICATION.md#mcp-packaged-main-class-fix--7-december-2026).
 The `veersion` property remains misspelled. No Ollama call, prompt/RAG workflow or
 first-party MCP client uses the declared AI dependencies.
+
+## Analytics views and backlog
+
+Source baseline: `719606a`, 16 November 2026. The original phased plan is condensed
+here; [Workflows](#financial-computations-and-provenance)
+owns the calculation formulas and missing-data rules.
+
+### Implemented views
+
+| Original phase | Current behavior / source |
+|---|---|
+| 1: Fund summary | Snapshot value/date, cumulative net investment, gain/return, activity counts and reliable units; [analyticsMetrics](../../trade-ui/src/components/analyticsMetrics.js) |
+| 2: Cash, holdings, transactions | Monthly/quarterly flows, carried opening holdings, moving weighted cost, activity table and accessible SVG charts; [AnalyticsDetails](../../trade-ui/src/components/AnalyticsDetails.jsx), [analyticsActivity](../../trade-ui/src/components/analyticsActivity.js), [holdingsBalances](../../trade-ui/src/components/holdingsBalances.js) |
+| 3: Portfolio | All-fund/broker totals, valuation completeness, allocation/contribution and fund drilldown; [PortfolioAnalytics](../../trade-ui/src/components/PortfolioAnalytics.jsx), [JdbcAnalyticsRepository](../../trade-repository/src/main/java/com/trading/repository/impl/JdbcAnalyticsRepository.java) |
+| 4: Returns and risk | Fund XIRR, TWR, drawdown, exact month-end returns and volatility with coverage/unavailable explanations; [AdvancedReturns](../../trade-ui/src/components/AdvancedReturns.jsx), [advancedReturnMetrics](../../trade-ui/src/components/advancedReturnMetrics.js) |
+
+The UI loads all pages of selected-fund transactions and complete valuation history.
+Portfolio uses one owner-scoped aggregate request. API routes and fields are in
+[Contracts](CONTRACTS_AND_UI.md).
+
+### Interpretation rules
+
+- Opening transactions before a selected start date establish balances; the end
+  date limits cumulative investment. Snapshots must lie in the selected range.
+- Missing/invalid data produces unavailable values, not invented zeros. Portfolio
+  total value is incomplete when any fund lacks a snapshot; known totals are separate.
+- `CANCELLED_BY_USER` excludes a recorded transaction; other statuses remain included. No NAV, distribution, tax,
+  fee or currency conversion is inferred.
+- Average holdings cost pools same-day buys before sells and removes sold units
+  at moving average cost. It is an estimate, not a tax-lot calculation.
+- Advanced returns use the first/last covered snapshots and end-of-day flow timing.
+  XIRR refuses ambiguous multiple-sign-change cash flows. TWR requires values on
+  every net-flow date; volatility requires consecutive complete calendar months.
+- Chart data has accessible table equivalents. Loading/errors hide stale metrics;
+  date and later-transaction notices expose comparison limitations.
+
+### Remaining work
+
+Since 4 December, saved SENSEX/NIFTY50 OHLC benchmark comparison is implemented
+in indexed and actual modes, including cumulative investment. See
+[the value-history contract](CONTRACTS_AND_UI.md#value-history-benchmark-comparison--4-december-2026).
+A cash-flow-adjusted benchmark return comparison remains unimplemented. Portfolio-wide
+advanced returns also need synchronized portfolio valuation history; the current
+aggregate endpoint does not provide it. Live prices and automatic valuations are
+outside the implemented scope.
+
+Tests cover calculation helpers, SSR/view states, API helpers and H2/PostgreSQL
+portfolio queries. There is no browser automation. [Verification](VERIFICATION.md)
+records actual run dates; this status page does not claim a new test execution.
+
+## Multi-user access and gaps
+
+Source review: `719606a`, 16 November 2026. This replaces the obsolete September
+plan comparison. [Architecture](../../ARCHITECTURE.md) describes current boundaries;
+[Workflows](WORKFLOWS.md) describes account flows.
+
+### Implemented
+
+- Username/password login, BCrypt, session logout, CSRF, HttpOnly/SameSite cookies
+  and a 30-minute session timeout; public registration assigns ROLE_USER only.
+- Four primary request-scoped REST repositories fix the owner from the principal.
+  Broker/fund/transaction/value reads, writes, counts and summaries constrain SQL
+  by ownership; foreign parent assignment fails. Analytics passes owner explicitly.
+- Account eligibility and credential-version checks invalidate stale sessions.
+  Password reset, separate recovery-answer enrollment, profile/hint updates and
+  email username reminders have transactional/versioned repository support.
+- H2 **and PostgreSQL** isolation tests exist. The 16 November build ran
+  `SessionAndOwnershipTest` and `PostgresSessionAndOwnershipTest`; see [Verification](VERIFICATION.md).
+
+The broker model contains `ownerUserId`, but REST's owned repository ignores client
+ownership for writes; its row mapper currently leaves that response field null.
+Foreign filtered parents return empty/zero results rather than revealing existence.
+
+### Remaining gaps
+
+| Area | Current limit / future decision |
+|---|---|
+| Existing data | V6 leaves ownership nullable; backfill and any NOT NULL transition need a verified mapping and separate migration. October catalog evidence is not current deployment proof. |
+| Global data | Legacy trade/ledger imports and MCP reads have no user boundary; do not infer REST protection applies there. |
+| Coin | Owner-scoped persistence, explicit account/folio identity and cross-user regressions are implemented. Processor deduplication, file undo/reload and owner import serialization are implemented; manual/API creation races remain outside that lock. |
+| Admin | No ROLE_ADMIN bootstrap, admin authorization/API/UI or account-management workflow. Role storage alone grants no admin feature. |
+| Audit | Coin file cancellation records actor/time and retains source history. No general actor/action/entity audit trail exists for all CRUD; account/profile audit fields do not capture every change. |
+| CRUD consistency | Validation, writes and rereads are separate operations; no common optimistic locking or idempotency. A service layer is a possible future design, not an implemented requirement. |
+| Deployment | Shared DB credentials have no fallback; TLS, secure cookies and reset-link origin require deployment configuration. Flyway history/schema reconciliation remains open. |
+| Abuse controls | Recovery has persistent rate limits; login throttling and broader API rate limiting are absent. Proxy source-address behavior affects recovery buckets. |
+| UI | No recovery-enrollment or admin screen; session propagation is implemented, but live browser/security flows lack browser automation. |
+
+Any admin proposal must define provisioning, allowed actions, immutable ownership,
+financial-data edit/delete/export policy, session revocation, auditing and migration
+checks before implementation. Public registration must not accept role elevation.
+No such feature or database operation is authorized by this documentation cleanup.
+
+Evidence: [OwnedPortfolioConfiguration](../../trade-rest/src/main/java/com/trading/security/OwnedPortfolioConfiguration.java),
+[OwnedBrokerRepository](../../trade-repository/src/main/java/com/trading/repository/impl/OwnedBrokerRepository.java),
+[CredentialVersionFilter](../../trade-rest/src/main/java/com/trading/security/CredentialVersionFilter.java),
+[V6](../../trade-repository/src/main/resources/db/migration/V6__portfolio_ownership.sql),
+[PostgresSessionAndOwnershipTest](../../trade-rest/src/test/java/com/trading/security/PostgresSessionAndOwnershipTest.java).

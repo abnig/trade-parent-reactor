@@ -100,6 +100,11 @@ public class GlobalExceptionHandler {
                 request, Map.of(), exception);
     }
 
+    @ExceptionHandler(com.trading.repository.CoinUploadStateException.class)
+    public ResponseEntity<ApiError> handleCoinState(com.trading.repository.CoinUploadStateException exception, HttpServletRequest request) {
+        return error(HttpStatus.CONFLICT, "Upload conflict", exception.getMessage(), request, Map.of(), exception);
+    }
+
     @ExceptionHandler(EmptyResultDataAccessException.class)
     public ResponseEntity<ApiError> handleMissingResource(
             EmptyResultDataAccessException exception, HttpServletRequest request) {

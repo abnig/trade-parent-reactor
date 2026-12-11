@@ -33,7 +33,8 @@ public record MutualFundTxnDto(
         String exchangeOrderId,
         String remarks,
         String tag,
-        String settlementId) {
+        String settlementId,
+        @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY) Long sourceUploadId) {
 
     private static final DateTimeFormatter DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd-MMM-uuuu", Locale.ENGLISH)
@@ -79,6 +80,6 @@ public record MutualFundTxnDto(
                 txn.getAmount(), txn.getUnits(), txn.getAvgPrice(), txn.getCreateDate(),
                 txn.getUpdateDate(), txn.getTxnDate() == null ? null
                         : txn.getTxnDate().format(DATE_FORMAT), txn.getTransactionType(),
-                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId());
+                txn.getStatus(), txn.getExchangeOrderId(), txn.getRemarks(), txn.getTag(), txn.getSettlementId(), txn.getSourceUploadId());
     }
 }

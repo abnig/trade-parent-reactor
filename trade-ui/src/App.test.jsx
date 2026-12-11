@@ -10,6 +10,7 @@ import './components/AdvancedReturns.test'
 import './components/ValueHistoryChart.test'
 import './components/MutualFunds.test'
 import './components/TransactionMetadata.test'
+import './components/CoinUploadHistory.test'
 
 test('analytics date labels stay spaced with clustered dates and a nearby final date', () => {
   const points = [0, 10, 30, 220, 230, 450, 650, 660, 870, 878].map(x => ({ x }))

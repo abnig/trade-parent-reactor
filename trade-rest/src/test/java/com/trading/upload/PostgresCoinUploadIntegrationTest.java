@@ -56,8 +56,12 @@ class PostgresCoinUploadIntegrationTest {
         when(repositories.brokers(42L)).thenReturn(brokers);
         when(repositories.funds(42L)).thenReturn(mock(MutualFundRepository.class));
         when(repositories.transactions(42L)).thenReturn(mock(MutualFundTxnRepository.class));
+        com.trading.repository.CoinUploadRepository uploads = mock(com.trading.repository.CoinUploadRepository.class);
+        when(uploads.reserve(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new com.trading.model.coin.CoinUploadAttempt(1L, 1L));
+        when(uploads.find(42L, 1L)).thenReturn(new com.trading.model.coin.CoinUploadFile(0L, "sample.csv", null, "FAILED", null, null, null, null, null, null, null, null));
         ZerodhaTransactionUploadService service = new ZerodhaTransactionUploadService(directory, DataSize.ofKilobytes(10),
-                new CoinTransactionUploadJobService(source, repositories, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY)));
+                new CoinTransactionUploadJobService(source, repositories, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY), uploads));
         org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(new MutualFundTxnController(
                 mock(MutualFundTxnRepository.class), mock(MutualFundReferenceValidator.class), service, org.mockito.Mockito.mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

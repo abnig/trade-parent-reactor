@@ -1,10 +1,9 @@
 # REST contracts and UI integration
 
-Source baseline: `719606a`, 16 November 2026. These are code-derived contracts;
-[Verification](VERIFICATION.md) records executed tests. No live browser/API session
-was exercised for this reconciliation. There is no checked-in OpenAPI document.
-Coin upload UI updated 1 December 2026 at `6d2d005` plus UI changes; other dated
-contracts retain their stated scope.
+Current contracts reconciled on 11 December 2026 at `7e7d079` plus the uncommitted
+Coin file lifecycle implementation. [Verification](VERIFICATION.md) records
+executed checks and their limits; no live browser/business-API flow was exercised
+for documentation reconciliation. There is no checked-in OpenAPI document.
 
 ## Shared HTTP rules
 
@@ -25,12 +24,16 @@ overflow. Responses contain `content`, `page`, `size`, `totalElements`, `totalPa
 count and list queries are separate. A missing/foreign direct record is 404;
 foreign filtered parents yield empty pages or zero summaries. Invalid references
 and integrity errors are 400. Security failures are 401 or authenticated-CSRF 403.
+Coin file lifecycle conflicts and imported transaction PUT/DELETE return 409.
+Missing/foreign files are 404. Cancelled transactions are hidden from ordinary
+transaction GETs; their explicit file history remains available to the owner.
 
 ## Portfolio routes
 
 Each base below implements GET collection → paged 200, GET `/{id}` → 200,
 POST → 201, PUT `/{id}` → 200, DELETE `/{id}` → 204 (404 when absent). PUT requires
 ordinary required fields; it is not a PATCH. Ownership comes from the principal.
+Imported transactions are the mutation exception: use whole-file undo/reload.
 
 | Base route / source | Shape and validation |
 |---|---|
@@ -43,7 +46,10 @@ IDs/audit timestamps are server controlled. Broker account IDs and fund/transact
 metadata are strings. Fund metadata create null/empty → NULL; update omitted/null
 preserves, empty clears. Transaction metadata omitted/null preserves on update;
 empty text is stored verbatim. There is no amount = units × price or oversell check.
-Every stored transaction counts regardless of status text.
+Transaction DTOs also expose read-only `sourceUploadId`; clients cannot assign it.
+`CANCELLED_BY_USER` is reserved for file undo and cannot be supplied through ordinary
+transaction creation/update. Normal lists and financial totals exclude that status;
+other statuses, including null, retain their existing inclusion behavior.
 
 Transaction/value DTOs accept strict English `dd-MMM-uuuu`, ISO date or ISO timestamp,
 retain the calendar date and store midnight without timezone conversion. Their
@@ -57,7 +63,7 @@ JSON numbers become JavaScript Number; database scale is a separate constraint.
 | GET `/api/mutual-fund-txns/summary?mutualFundId=0` | `{totalValue,totalUnits}` raw sums of both BUY/SELL; null/0 selects all owned funds |
 | GET `/api/mutual-fund-txns/summary/by-fund` | Array `{mutualFundId,mutualFundName,totalInvested}`; net BUY minus SELL, includes funds without transactions |
 | GET `/api/mutual-fund-values/mutual-fund/{mutualFundId}` | Paged values; full timestamp descending, ID ascending |
-| POST `/api/mutual-fund-txns/zerodha-upload` | Updated 30 November: authenticated multipart `file`; synchronous `coin-transaction-upload-job`, 204 on completion; 400 empty/missing file or invalid filename, 413 size limit, 409 concurrent/completed filename or unsafe restart, 500 staging/job failure. Field mapping and owner-scoped transaction persistence are implemented and atomic per file; owner/filename identity blocks completed re-uploads; validation/transaction replay rules remain unfinished, with no JSON receipt or legacy options processing |
+| POST `/api/mutual-fund-txns/zerodha-upload` | Authenticated multipart `file`; synchronous job, 204 on completion; 400 missing/empty file or invalid filename, 413 size limit, 409 admission/replay conflict, 500 staging/job failure. Atomic persistence, processor deduplication and file-generation history; no JSON receipt or legacy options. See [file lifecycle](#coin-file-history-and-undo) |
 | GET `/api/analytics/funds` | Complete owned fund array, name then ID; metadata subset |
 | GET `/api/analytics/funds/{fundId}/values` | Complete valuation array plus optional SENSEX/NIFTY50 OHLC, timestamp then ID ascending; foreign/unknown empty |
 | GET `/api/analytics/portfolio?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD` | Portfolio aggregate; dates optional, invalid/reversed/unsupported query parameters return 400 |
@@ -125,6 +131,7 @@ hint is not recovery enrollment. [Workflows](WORKFLOWS.md) explains locks and ha
 | [BrokerAccounts](../../trade-ui/src/components/BrokerAccounts.jsx), [MutualFunds](../../trade-ui/src/components/MutualFunds.jsx) | Paged CRUD; fund broker selector fetches first 100 only; UI trims fund name/ISIN, preserves plan/folio text |
 | [MutualFundTransactions](../../trade-ui/src/components/MutualFundTransactions.jsx) | All-fund investment overview, then selected-fund transactions and gross summary; CRUD refreshes rows/totals; status choices do not restrict all stored values |
 | [CoinUploadForm](../../trade-ui/src/components/CoinUploadForm.jsx) | File confirmation with Import/Cancel only; no account/date/posting/fund-match inputs or lookup requests. Sends only multipart `file`; accepts 204 and shows filename/completion without counts; preserves errors, pending state and row/total refresh callbacks. Import policy and matching belong to the backend |
+| [CoinUploadHistory](../../trade-ui/src/components/CoinUploadHistory.jsx) | Paged file generations, source outcome filters and created transactions; confirm whole-file undo; reload selects a file for a new generation. Refreshes rows/totals after mutations; imported transaction edit/delete controls are disabled |
 | [MutualFundValues](../../trade-ui/src/components/MutualFundValues.jsx) | All-fund latest-value overview uses one request per fund; sums known values; any failed request rejects the overview |
 | [Analytics](../../trade-ui/src/components/Analytics.jsx) | Complete selected-fund histories, five views, ranges and portfolio drilldown; unsupported metrics display unavailable |
 | [Profile](../../trade-ui/src/components/Profile.jsx) | Profile/hint editing with current-password checks; avatar URL stored but not rendered as an image |
@@ -137,16 +144,71 @@ automation suite. Login/profile, loading, empty and error states are component-t
 this does not verify live cookies or DOM interactions. The [Coin guide](../COIN_BATCH_RUNBOOK.md)
 is authoritative for the current upload contract and remaining backend gaps.
 
+<a id="coin-file-history-and-undo-proposal"></a>
+<a id="coin-file-history-and-undo"></a>
+
+## Coin file history and undo — 11 December 2026
+
+Implemented by
+[CoinUploadController](../../trade-rest/src/main/java/com/trading/controller/CoinUploadController.java)
+and [CoinUploadHistory](../../trade-ui/src/components/CoinUploadHistory.jsx).
+Every route uses the authenticated owner; mutations retain CSRF. The single history
+table is `coin_upload_file_dtls`, with JSONB source details and no child-row table.
+
+| Route | Behavior |
+|---|---|
+| GET `/api/coin-uploads?page=0&size=20` | Paged owned file generations, creation time/ID descending; metadata and original counts, without the JSON document. |
+| GET `/api/coin-uploads/{id}` | Owned file summary, status and available-action flags. |
+| GET `/api/coin-uploads/{id}/rows?outcome=IGNORED_PROCESSING&page=0&size=20` | Filtered/paged source entries; omit outcome for all rows. Allowed filters: POSTED, IGNORED_PROCESSING, DUPLICATE_SKIPPED. |
+| GET `/api/coin-uploads/{id}/transactions?page=0&size=20` | Only transactions created by this upload, including cancelled records. Duplicate references to other files belong in source-row history. |
+| POST `/api/coin-uploads/{id}/undo` | Idempotent 200 with updated file summary, CANCELLED_BY_USER, cancellation time and original postedRows count. |
+| POST `/api/mutual-fund-txns/zerodha-upload` | Existing multipart file-only 204 response, no new response body/header. UI refreshes history afterward. |
+
+Lists use the existing `PagedResponse` envelope (`content`, `page`, `size`,
+`totalElements`, `totalPages`, `first`, `last`). File summaries expose upload ID,
+original filename, predecessor ID, status, creation/attempt/completion/cancellation
+times, original total/posted/processing/duplicate counts and `undoAllowed` /
+`detailsAvailable`. Counts are null until successful completion, never inferred from
+Batch writes. Rows expose ordinal, all 16 source fields as text/null, outcome,
+transaction ID as a string, optional duplicate origin ordinal and the referenced
+transaction's current status. Parent status comes from the file detail; no independent
+row cancellation state/action exists. Ordinary transaction DTOs add read-only
+`sourceUploadId`; request bodies cannot assign it.
+
+Pagination follows existing limits (size 1–100); invalid filters/IDs are 400.
+Missing/foreign files are 404. Unauthorized reads are 401; missing CSRF on an
+authenticated mutation is 403. State conflicts, legacy/failed unavailable detail,
+unsafe undo/replay and imported transaction PUT/DELETE return 409.
+
+`MutualFundTransactions` offers **View uploaded files** and opens history after a
+successful import. Select a generation to see all/posted/ignored/duplicate source
+rows or the transactions it created, with paging and expandable source fields.
+The source status remains visible after cancellation. Whole-file undo requires a
+confirmation explaining creator-file ownership; it refreshes file detail/list,
+active transactions, summaries and fund totals. Analytics requests read the same
+active-filtered backend and refresh when their view loads. Imported row edit/delete
+buttons are replaced by a file-undo explanation.
+
+A cancelled generation offers **Select CSV to load again**; the server does not
+archive the staged CSV. Reload retains the old generation and creates new IDs.
+The pre-submit Cancel button remains only a dismissal of an unsubmitted selection.
+Legacy rows show unavailable detail/undo because old transactions and ignored rows
+cannot be reliably reconstructed. Failed attempts show no complete row document.
+Normal transaction/financial routes exclude cancelled postings; history routes
+include them. Independently saved valuations and shared candles/masters remain.
+
 ## Candle enrichment on creation — 4 December 2026
 
-Transaction/value POST payloads and response DTOs remain unchanged. After ownership
+Candle IDs remain outside transaction/value CRUD DTOs; the later file lifecycle
+adds read-only transaction `sourceUploadId`. After ownership
 validation, the server fetches both SENSEX and Nifty 50 daily candles for the
 submitted record date and stamps sensex_candle_id and nifty50_candle_id. Coin CSV
 imports do likewise using trade_date, caching both results per date per file.
 Missing candles and enrichment failures leave only the affected reference NULL.
-Updates do not fetch; changing the stored date clears both old links. No UI
+Manual updates do not fetch; changing the stored date clears both old links.
+Imported transactions require file undo/reload instead. No candle-specific UI
 changes were introduced. See [implementation and transaction
-boundaries](COMPONENTS.md#separate-sensex-and-nifty-50-references--4-december-2026).
+boundaries](../../ARCHITECTURE.md#separate-sensex-and-nifty-50-references--4-december-2026).
 
 ## Value-history benchmark comparison — 4 December 2026
 

@@ -19,6 +19,15 @@ class CoinRecordMutualFundTxnWriterTest {
             mock(com.trading.repository.market.MutualFundCandleService.class, invocation -> com.trading.model.result.BenchmarkCandleIds.EMPTY);
     private final CoinRecordMutualFundTxnWriter writer = new CoinRecordMutualFundTxnWriter(transactions, candles);
 
+    @org.junit.jupiter.api.BeforeEach
+    void savesReturnAssignedTransaction() {
+        when(transactions.save(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
+            com.trading.model.MutualFundTxn saved = call.getArgument(0);
+            saved.setMutualFundTxnId(100L);
+            return saved;
+        });
+    }
+
     private MutualFundTxnOutbound transaction() {
         MutualFundTxnOutbound item = new MutualFundTxnOutbound();
         item.setTxnDate(java.time.LocalDateTime.of(2026, 12, 1, 12, 0));

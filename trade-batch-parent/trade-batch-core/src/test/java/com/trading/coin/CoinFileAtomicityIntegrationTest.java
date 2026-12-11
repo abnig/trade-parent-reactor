@@ -111,6 +111,8 @@ class CoinFileAtomicityIntegrationTest {
                     "MISSING".equals(call.getArgument(1)) ? List.of(unpersisted) : List.of(fund));
             beans.registerSingleton("brokers", brokers);
             beans.registerSingleton("funds", funds);
+            beans.registerSingleton("transactions", mock(com.trading.repository.MutualFundTxnRepository.class));
+            beans.registerSingleton("coinImportSession", mock(com.trading.coin.batch.CoinImportSession.class));
             context.register(CoinBatchConfiguration.class, JdbcWriters.class);
             context.refresh();
             String csv = HEADER + IntStream.rangeClosed(1, 251).mapToObj(i -> row(i, scenario)).collect(Collectors.joining());

@@ -23,8 +23,8 @@ not retained. Proposed staging, matching, posting and identity defaults were not
 approvals. Read-only catalogs showed V10/V11/V13-era layout, missing V12 uniqueness
 and baseline-1-only history. Offline dependency inspection found Batch 6.0.3 and
 JDBC 7.0.7, with a resourceless default requiring explicit JDBC restart infrastructure.
-No tests/import/migration ran for this analysis. Current [mapping](../../coin-order-schema.md)
-and [requirements](../COIN_ORDER_HISTORY_BATCH_REQUIREMENTS.md) supersede the long proposal.
+No tests/import/migration ran for this analysis. Current [mapping](../COIN_BATCH_RUNBOOK.md#source-fields-and-schema)
+and [requirements](../COIN_BATCH_RUNBOOK.md#retained-decisions-and-completion-criteria) supersede the long proposal.
 
 ## 2026-10-08 — Handoff and period-tracking requirement
 
@@ -63,7 +63,7 @@ full batch workspace output, reproducing a conflicting infrastructure-bean start
 failure. Explicit REST scan exclusions and workspace tests fixed that collision.
 The original supplied trace omitted its deepest cause; a later successful reflection
 probe did not establish the exact original exception or live Eclipse startup.
-[Current startup boundary](COMPONENTS.md#build-repair-and-current-workspace--16-november-2026)
+[Current startup boundary](../../ARCHITECTURE.md#build-repair-and-current-workspace--16-november-2026)
 and [historical verification](VERIFICATION.md#historical-results) retain the result.
 
 ## 2026-10-13 — Remove row/period tracking and add CoinRecord
@@ -92,7 +92,7 @@ was changed during publication. Source whitespace warnings were preserved.
 
 The checkpoint restores REST owner-scoped beans/pagination and covers owner/ISIN
 lookup regressions on H2 and PostgreSQL. Coin upload/job persistence remains
-unfinished; historical import results cannot validate it. See [Components](COMPONENTS.md)
+unfinished; historical import results cannot validate it. See [Components](../../ARCHITECTURE.md#backend-components)
 and [Verification](VERIFICATION.md#build-failure-repair--16-november-2026).
 
 ## 2026-11-16 — Reconcile and shorten Markdown
@@ -109,7 +109,7 @@ Legacy sources now live under `com.trading.kite`. Broker `ownerUserId` is a bean
 property but its owned row mapper leaves it null; SQL still enforces principal
 ownership. `api.js` preserves field errors. Production UI health gating occurs only
 before first listen. Canonical references: [Coin status](../COIN_BATCH_RUNBOOK.md),
-[Contracts](CONTRACTS_AND_UI.md), [Batch](../../trade-batch-parent/ARCHITECTURE.md),
+[Contracts](CONTRACTS_AND_UI.md), [Batch](../../ARCHITECTURE.md#batch-processing),
 [Deployment](../../DEPLOYMENT_ARCHITECTURE.md).
 
 Documentation paths/anchors, stale references and whitespace were checked. No
@@ -149,7 +149,7 @@ led to a source-identical isolated clean build, which passed without those warni
 Packaged CLI subprocesses with a test-only H2 driver exited 0 for trade/ledger and
 1 for failed input. REST/core artifact boundaries and Markdown file links passed.
 See [verification evidence and limits](VERIFICATION.md#batch-parentcorecli-split--30-november-2026)
-and [batch execution/embedding guide](../../trade-batch-parent/ARCHITECTURE.md).
+and [batch execution/embedding guide](../../ARCHITECTURE.md#batch-processing).
 No application database, UI contract or deployment was changed during implementation.
 PostgreSQL CLI execution, restart recovery and per-file truncation races remain gaps.
 
@@ -221,7 +221,7 @@ established because that message was truncated. The probes remain outside the re
 **C/I:** Recorded missing parent IDs, ambiguous broker/fund selection, uninvoked
 validation, posting-status gaps, unused audit/identity schema, UI option/receipt
 mismatch, and future duplicate-parent/partial-chunk-write risks. Review did not
-implement persistence or choose policy. See [completion review](../COIN_BATCH_RUNBOOK.md#detailed-completion-review--30-november-2026)
+implement persistence or choose policy. See [completion review](VERIFICATION.md#detailed-completion-review--30-november-2026)
 and [verification evidence](VERIFICATION.md#coin-field-mapper-and-detailed-review--30-november-2026).
 
 ## 2026-11-30 — Reject missing funds and make Coin files atomic
@@ -350,7 +350,7 @@ replaces ISO parsers with strict `dd/MM/uuuu` / `hh:mm a` formatters using Engli
 AM/PM, retaining outer-whitespace stripping. Missing dates/times raise safe
 required-field errors; malformed values keep safe type errors. Decimal/null and
 raw text handling remain unchanged. This supersedes the November ISO-only/null
-date-time contract; see [source field mapping](../../coin-order-schema.md#field-mapping).
+date-time contract; see [source field mapping](../COIN_BATCH_RUNBOOK.md#field-mapping).
 
 **T:** The regression reproduced the old parser failure; 36 focused cases passed
 after correction, including noon/midnight, leap dates and required fields. Full
@@ -438,7 +438,7 @@ Preserved the pre-existing uncommitted change to `PostgresTestDatabase.java`.
 The user requested SDK 1.30 in `trade-model`, a new response object there, and
 a Spring service in `trade-repository` for configurable SENSEX/day/1 requests.
 
-**C:** [Service and configuration](COMPONENTS.md#upstox-historical-candle-service--2-december-2026)
+**C:** [Service and configuration](../../ARCHITECTURE.md#upstox-historical-candle-service--2-december-2026)
 use today's and yesterday's Asia/Kolkata calendar dates, raw instrument keys
 encoded once by the SDK, a dedicated OAuth client and external credentials.
 The typed response preserves offset timestamps and decimal/integer precision.
@@ -632,7 +632,7 @@ Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975`, branch
 The user approved optional NULL fallback on missing candles/Upstox failure and
 explicitly included the Coin CSV Spring Batch job.
 
-**C:** [Creation flow and transaction boundaries](COMPONENTS.md#optional-candle-linking-on-fund-creation--4-december-2026)
+**C:** [Creation flow and transaction boundaries](../../ARCHITECTURE.md#optional-candle-linking-on-fund-creation--4-december-2026)
 now use `MutualFundCandleService.resolveCandleId`, after ownership validation for
 manual creation, and in `CoinRecordMutualFundTxnWriter` for imports. The benchmark
 is the configured instrument (default SENSEX), always days/1, matching txnDate or
@@ -677,7 +677,7 @@ Baseline `14956c08b9d993ea32f44e75d5f8df1e642e6975` plus the pending candle sche
 creation-linking work and preserved staged V16 edit. The user requested a script
 to fetch historical candles and link existing transaction/valuation rows by date.
 
-**C:** [Launcher and runbook](../CANDLE_BACKFILL_RUNBOOK.md) use the new
+**C:** [Launcher and runbook](../../DEPLOYMENT_ARCHITECTURE.md#historical-candle-backfill) use the new
 `CandleIdBackfill` administrative entry point in trade-repository, reusing the
 existing SDK service. No module/dependency changes or Boot/Batch startup. Explicit
 environment credentials select the database; all owners' NULL links are eligible.
@@ -717,7 +717,7 @@ produces `NSE_INDEX%7CNifty%2050` in the URL. Existing methods still use the fin
 configured instrument and per-call selection never changes that default.
 Updated the ignored local instrument setting and backfill help/runbook to Nifty
 50; explicit external overrides remain supported. Existing saved rows/links are
-unchanged. See [contract details](COMPONENTS.md#parameterized-candle-instruments--4-december-2026).
+unchanged. See [contract details](../../ARCHITECTURE.md#parameterized-candle-instruments--4-december-2026).
 
 **T:** Clean selected-test Maven verification passed all nine projects and 60
 tests: 36 service, 19 PostgreSQL candle, 4 backfill and 1 startup. Verified exact
@@ -742,7 +742,7 @@ This supersedes the preceding default-only/manual single-reference behavior.
 uses unquoted PostgreSQL sensex_candle_id/nifty50_candle_id on both financial
 tables. It preserves original SENSEX references, moves existing Nifty 50 references
 to the new column, and refuses other linked instruments before changing schema.
-Models and both JDBC variants map both IDs. [Dual enrichment](COMPONENTS.md#separate-sensex-and-nifty-50-references--4-december-2026)
+Models and both JDBC variants map both IDs. [Dual enrichment](../../ARCHITECTURE.md#separate-sensex-and-nifty-50-references--4-december-2026)
 explicitly fetches BSE_INDEX|SENSEX and NSE_INDEX|Nifty 50 for the record's India-local
 date, independent of configured single-instrument defaults. Each fetch/save uses
 its own JDBC REQUIRES_NEW transaction; a failure leaves only that reference NULL.
@@ -750,7 +750,7 @@ Manual POST handlers and the Coin writer stamp both results; the file writer
 caches pairs (including missing results) per date. Owner-scoped date edits clear
 both. No HTTP DTO/module/dependency changes.
 
-The [backfill script](../CANDLE_BACKFILL_RUNBOOK.md) now requires V20, fills either
+The [backfill script](../../DEPLOYMENT_ARCHITECTURE.md#historical-candle-backfill) now requires V20, fills either
 missing link independently, preserves nonnull references, commits both financial
 table updates per date together, and reports dates still missing either link.
 Its former single-instrument environment option no longer selects a benchmark.
@@ -909,7 +909,7 @@ mail/port/migration options and CLI job/metadata controls remain local.
 JDBC templates; MCP's hard-coded Hikari settings are removed in favor of standard
 property binding. Deleted DB-only MCP/CLI profile files; no dependency/module/API
 change. The alternate Coin CLI scaffold was left unchanged. See
-[configuration details](COMPONENTS.md#shared-database-configuration--7-december-2026).
+[configuration details](../../ARCHITECTURE.md#shared-database-configuration--7-december-2026).
 
 **Verification:** Added five config-loading tests for profile selection,
 overrides and required external credentials. No build, compilation, tests or
@@ -929,7 +929,7 @@ before implementing the wrong-folio P1 fix.
 client account and calls owner-wide `findByIsin`; `OwnedFundRepository` still
 returns one ISIN match without account/folio constraints. V12 allows the same
 owner/client ID under different broker names. See the
-[plan and concrete source links](../COIN_FUND_IDENTITY_FIX_PLAN.md).
+[plan and concrete source links](../COIN_BATCH_RUNBOOK.md#account-and-fund-identity).
 
 **Proposed, not approved:** Add an owner/account/ISIN candidate lookup, match folio
 explicitly and reject ambiguity. Preserve creation from authoritative CSV facts
@@ -949,7 +949,7 @@ handoff changes preserved. The user approved implementation with all needed test
 then requested that all changes move to a new branch. Work is now on
 `fix/coin-folio-identity`; `main` remains at the baseline. No commit or push.
 
-**C:** The approved [identity plan](../COIN_FUND_IDENTITY_FIX_PLAN.md) is implemented
+**C:** The approved [identity plan](../COIN_BATCH_RUNBOOK.md#account-and-fund-identity) is implemented
 in `CoinRecordProcessor` and both JDBC fund repositories. Account/ISIN candidate
 lookup preserves ownership and all folios; matching requires one account and one
 exact folio, rejects ambiguous/incomplete identities and conflicting plans, and
@@ -973,3 +973,231 @@ Transaction deduplication remains P1. Cross-process fund creation uniqueness,
 legacy reconciliation and historical wrong-link repair remain separate work.
 No live financial database/provider access, migration, deployment or existing
 service restart. Documentation checks passed; frontend checks were not rerun.
+
+## 2026-12-07 — Consolidated repository Markdown
+
+The user requested consolidation of all Markdown and then asked to continue.
+Started on `fix/coin-folio-identity` at `f7b2be9` with the prior pending changes;
+observed HEAD `7e7d079` during the task and preserved its implementation plus the
+existing working documentation. `main` remains at `f7b2be9`; no commit/push by this task.
+
+**C:** Consolidated 22 source Markdown files into 11 canonical documents. Use the
+[single reading map](../PROJECT_UNDERSTANDING.md#reading-map). Architecture contains
+components and legacy batch; operations contains macOS installation and candle
+backfill; data model contains migration operations; workflows contains analytics
+and access gaps; the Coin guide contains schema mapping, requirements, approved
+identity rules, regression matrix and future review checklist. Superseded source
+files were removed after merging their distinct content and rewriting cross-links.
+Dated learning/verification and JSON catalog evidence remain; `AGENTS.md` is unchanged.
+
+Corrected stale current-state statements about missing funds, account/folio matching,
+credentials, benchmark comparison and dual candle links. Also documented that the
+deployment launcher still explicitly requests Java 25 despite the developer shell's
+JDK 27 setting; no launcher or runtime configuration was changed.
+
+**Verification:** Local paths/anchors, Markdown title/fence structure and diff
+whitespace pass. All tracked non-Markdown files match their pre-consolidation
+SHA-256 values. No application build/tests, external link requests, database access
+or service actions. [Scope and evidence](VERIFICATION.md#markdown-consolidation--7-december-2026).
+
+## 2026-12-11 — Replanned Coin duplicate detection using existing transactions
+
+Inspected `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4` on
+`fix/coin-folio-identity`, preserving the prior uncommitted Markdown consolidation.
+The user requested a revised plan using a repository finder, explicitly rejecting
+a separate table and retaining the instruction not to change application code.
+
+**C:** `CoinRecordMutualFundTxnWriter.write` still saves every accepted output;
+both transaction repository implementations insert without duplicate detection.
+`CoinFileImportTasklet.execute` buffers 100 outputs inside one file transaction,
+so a processor-only database lookup would miss not-yet-written repeats. Its write
+count measures output lists, not inserts. Current transaction columns retain the
+mapped source fields needed for matching, but not the original complete CSV row.
+
+**Proposed, not implemented:** The canonical
+[existing-record detection plan](../COIN_BATCH_RUNBOOK.md#existing-record-detection-plan)
+uses exact-match and same-account/order candidate finders on `mutual_fund_txn`,
+writer-time insert/skip/conflict decisions, and an owner-scoped transaction advisory
+lock for participating Coin imports. No new table, column or migration is planned.
+Order-ID scope and missing-ID/numeric/conflict policies remain recommendations for
+review; manual writes outside the lock and historical cleanup remain explicit limits.
+The later processor-placement decision below supersedes this writer-based proposal.
+
+**Verification:** All 183 local links in the three edited documents resolve;
+Markdown title/fence checks and `git diff --check` passed. SHA-256 comparison of
+330 tracked paths against the pre-task snapshot confirmed changes only in the Coin
+guide, project index and this log. No application build/tests, database access,
+provider calls, imports, service actions, commit or push. The historical 450-test
+pass does not verify this unimplemented proposal; transaction duplication remains P1.
+
+## 2026-12-11 — Moved planned Coin duplicate detection into the processor
+
+Same inspected HEAD `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4` on
+`fix/coin-folio-identity`; existing documentation changes are preserved. The user
+selected the processor and requested a plan update only. No separate table and no
+application-code changes remain the constraints.
+
+**C:** `CoinBatchConfiguration.coinRecordProcessor` is step-scoped and registered
+as a step listener. `CoinFileImportTasklet.execute` buffers 100 accepted output
+lists and already counts `null` processor results as filters. These mechanics
+support processor-side filtering but require remembering accepted rows before flush.
+
+**Updated plan:** [CoinRecordProcessor decisions](../COIN_BATCH_RUNBOOK.md#existing-record-detection-plan)
+combine owner-bound database finders with a per-file map keyed by the agreed
+owner/account/order identity. Immutable comparison snapshots detect repeated or
+conflicting buffered rows before they reach the writer. Initialize state per step,
+retain it across flushes and discard it for fresh retry after failure/cancellation.
+The writer retains enrichment/save behavior. Database/map comparison parity,
+pre-flush conflicts, retry reset, counters and memory use are added to planned tests.
+Proposed cross-process Coin locking and the unresolved order-ID/validation policies
+remain explicit; processor placement does not by itself resolve concurrency.
+
+**Verification:** All 184 local links in the three edited documents resolve;
+Markdown title/fence checks and `git diff --check` passed. Comparison of 330 tracked
+paths against the pre-task snapshot confirmed changes only in the Coin guide,
+project index and this log. No application build/tests, database access, imports,
+service actions, commit or push. P1 remains unimplemented.
+
+## 2026-12-11 — Planned file history, ignored-row visibility, undo and reload
+
+Inspected `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4` on
+`fix/coin-folio-identity`, preserving existing documentation edits. The user added
+file/transaction history, visibility of ignored `PROCESSING` rows, whole-file undo
+stamped `CANCELLED_BY_USER`, and reloading the same file. Processor duplicate
+detection remains the selected design.
+
+**C:** The processor discards ignored rows; upload staging is deleted; transactions
+have no source-file link. Batch filename/owner/count metadata cannot reconstruct
+per-row lineage. Both transaction repositories and SQL/UI analytics currently count
+transactions regardless of status. Filename-only completed instances cannot restart.
+See the source links and detailed
+[expanded plan](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload).
+
+**Proposed, awaiting approval:** Two upload/row history tables and an immutable
+transaction provenance FK, processor-recorded ignored/duplicate outcomes, atomic
+posting/history completion, creator-file cancellation, cancellation-aware financial
+queries and a fresh upload generation after undo. Original source status remains
+separate from system cancellation. Overlapping-file duplicates never transfer
+ownership; imported edits/deletes would be guarded. Failed retries and uncertain
+commits require explicit state handling, and legacy unlinked files cannot be safely
+undone from timestamps or filenames alone.
+
+The prior no-new-table constraint is not treated as revoked. The new history storage,
+changed job identity and financial/read/write contracts need architectural approval
+under `AGENTS.md`. Only the reviewable documentation plan and linked schema/API/
+workflow proposals were prepared; no application code, migration or database change.
+
+**Verification:** All 406 local links in the six edited documents resolve;
+Markdown title/fence checks and `git diff --check` passed. Comparison of 330 tracked
+paths with the pre-task snapshot confirmed changes only in the Coin guide, project
+index, data model, contracts/UI, workflows and this log. No application build/tests,
+import, provider call, live database access, deployment, service restart, commit or
+push. All features described remain unimplemented.
+
+## 2026-12-11 — Restricted cancellation to the uploaded file
+
+Same HEAD `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4` on
+`fix/coin-folio-identity`, preserving all prior working documentation. The user
+explicitly removed row-level cancellation from the proposed history design: undo
+the uploaded file as one unit and stamp all transactions created by it
+`CANCELLED_BY_USER`.
+
+**Decision retained in the [plan](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload):**
+`coin_upload` owns cancellation status/time/actor. Remove the proposed
+`coin_upload_row.record_status` and any history-row cancellation metadata or actions.
+An atomic undo updates the file and all its originating financial transactions;
+history snapshots/outcomes are unchanged and derive cancellation from their parent.
+Ignored `PROCESSING` rows remain inspectable with their original source status.
+Duplicate references to transactions created by another file do not transfer
+cancellation ownership. Reload and processor detection stay as previously proposed.
+
+Updated the Coin guide, schema and API/UI proposals, project handoff and this log.
+This is a plan correction, not approval or implementation of the broader storage
+design. All 339 local links and five document structures passed checks, as did
+`git diff --check`; comparison of 330 tracked paths confirmed changes only in these
+five Markdown files. No code, migration, database access, build/tests, commit or push.
+
+## 2026-12-11 — Selected one file history table and renamed it
+
+Inspected unchanged HEAD `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4` on
+`fix/coin-folio-identity`, preserving prior documentation edits. The user removed
+the proposed `coin_upload_row` table and renamed `coin_upload` to
+`coin_upload_file_dtls`, then requested completion of the analysis. This supersedes
+the earlier two-table design and table names in the dated entries above.
+
+The [revised plan](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload) keeps one
+file record per load generation and the real `mutual_fund_txn.source_upload_id` FK.
+To retain source/ignored/duplicate details, it proposes a versioned `row_details`
+JSONB document on the file. Entries use row ordinals, immutable source snapshots,
+outcomes and resolved transaction references, with no row-table IDs or row-level
+cancellation. The processor keeps duplicate decisions; a separate execution-local
+details accumulator is validated/written once at EOF with financial inserts and
+completion. Undo changes the file and its created transactions, leaving JSON intact;
+reload preserves cancelled history and creates a new generation.
+
+JSON references have no ordinary FKs, so validation must check ownership, ordinals,
+counts and complete transaction references. Planned tests cover filtered pagination,
+maximum-file memory/serialization/query cost, and retry reset of both accumulator
+and duplicate map. Header listings omit full details. Table direction/name are user
+decisions; JSON layout and remaining implementation details are proposed.
+
+Updated the Coin guide, schema/API proposals, project index and this log only.
+All 340 local links and five document structures passed checks, along with
+`git diff --check`. Comparison of 330 tracked paths confirmed changes only in these
+five Markdown files. No application code, migration, database access, build/tests,
+commit or push.
+
+
+## 2026-12-11 — Implemented processor deduplication and single-table file undo/history
+
+- User approved code changes after selecting processor detection, one
+  `coin_upload_file_dtls` table (no `coin_upload_row`), and whole-file cancellation.
+  Inspected baseline `7e7d079` on `fix/coin-folio-identity`; preserved the earlier
+  uncommitted Markdown consolidation. No commits/pushes or application DB changes.
+- Processor uses an account/order map plus active transaction finder and exact
+  comparison; writer records generated IDs. JSONB snapshots preserve ignored rows
+  and duplicate references; immutable `source_upload_id` determines undo ownership.
+  A file and only its created transactions become CANCELLED_BY_USER; source outcomes,
+  shared masters/candles and manual valuations stay unchanged.
+- Owner transaction advisory locks serialize admission/import/undo. Guarded
+  attempt-number bookkeeping prevents stale failure results from changing a newer
+  retry, keeps committed completion, and blocks uncertain outcomes for reconciliation.
+  V21 retains available old filename metadata as LEGACY/RECOVERY_REQUIRED with no
+  guessed transaction links. Actual migration/deployment remains explicit.
+- Added authenticated paged file/row/transaction APIs and UI history/undo/reload.
+  Active financial reads exclude cancelled postings and imported CRUD returns 409.
+  User requested the JDK on PATH: verified JDK 27.0.1.1 without overriding JAVA_HOME.
+- **T:** 471 backend tests, packaging verification, 138 UI tests and UI build passed.
+  Default-limit synthetic import retained 81,283 ignored rows; memory/query measurements
+  and limits are in [Verification](VERIFICATION.md#coin-file-history-verification).
+  No live browser or production rollout was performed. See
+  [Coin lifecycle](../COIN_BATCH_RUNBOOK.md#file-history-undo-and-reload),
+  [schema](DATA_MODEL.md#coin-upload-history-schema-proposal) and
+  [API/UI](CONTRACTS_AND_UI.md#coin-file-history-and-undo-proposal).
+
+## 2026-12-11 — Reconciled documentation and resolved local startup credentials
+
+Inspected `fix/coin-folio-identity` at `7e7d0796fe195e01b6e8999e05b8b0dec68d48d4`
+with the uncommitted Coin implementation and previous documentation work preserved.
+Reviewed all 11 retained Markdown files and updated the 10 topical guides/logs,
+leaving AGENTS.md unchanged. Consolidated the superseded finder draft into the
+implemented processor/file-lifecycle guide. Corrected current schema/ERD through
+V21, cancelled financial inclusion, file-level provenance/undo, APIs/UI, migration
+prerequisites and the latest feature verification (471 backend / 138 UI tests).
+Historical results and earlier analysis decisions retain their dates and scope.
+
+The user then requested resolution of a local REST startup error: PostgreSQL had
+received the unresolved `${DB_USERNAME}` placeholder. Shared DB configuration
+requires external credentials; `-Pdev` does not load a shell credentials file.
+A read-only local login probe succeeded. Stored explicit local datasource overrides
+in ignored `.env.dev` with mode 0600, without recording values in documentation.
+Using the JDK on PATH, a temporary Maven-launched REST instance connected through
+Hikari and returned health UP on port 16666; it was then stopped. The user's
+existing port-6666 process still needs restart after sourcing the local file.
+
+Source/hash and Markdown checks cover this reconciliation; earlier application
+tests were not rerun. No application code/default credentials changed, no database
+migration/data modification occurred, and no commit/push was made. Health proves
+connectivity, not V21 schema readiness. See [startup instructions](../../README.md#database-credentials-for-local-startup),
+[verification](VERIFICATION.md#local-rest-startup-credentials) and the
+[current reading map](../PROJECT_UNDERSTANDING.md#reading-map).

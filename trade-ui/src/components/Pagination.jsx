@@ -1,6 +1,7 @@
 const PAGE_SIZES = [10, 20, 50, 100]
 
 export default function Pagination({
+  pageSizeId = "pagination-page-size",
   page,
   size,
   totalPages,
@@ -42,9 +43,9 @@ export default function Pagination({
       </div>
 
       <div className="page-size-control">
-        <label htmlFor="pagination-page-size">Rows per page</label>
+        <label htmlFor={pageSizeId}>Rows per page</label>
         <select
-          id="pagination-page-size"
+          id={pageSizeId}
           value={size}
           disabled={loading}
           onChange={(event) => onSizeChange(Number(event.target.value))}
